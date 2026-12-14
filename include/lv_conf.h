@@ -22,4 +22,7 @@
 
 #define LV_USE_LOG 0
 
+// QR codes on the circuit setup panel (join the Wi-Fi, open the page)
+#define LV_USE_QRCODE 1
+
 #endif

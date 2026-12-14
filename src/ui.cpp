@@ -1,10 +1,12 @@
 #include "ui.h"
-#include "circuits.h"
+#include "panel_config.h"
 #include <lvgl.h>
 #include <string.h>
+#include <ctype.h>
 
-// Landscape switch panel: header bar with a settings gear, lights as 3x3 bulb tiles
-// on the left, nav above domestic on the right.
+// Landscape switch panel: a header bar with the title and a settings gear, then
+// up to 4 groups of switches. The groups are laid out automatically from the
+// saved layout (see layout() below).
 //
 // Works on both screens: every size below is written for the 4.3B (800 x 480) and
 // scaled from the actual screen height, so the 5B (1024 x 600) gets the same layout
@@ -22,24 +24,27 @@ LV_FONT_DECLARE(panel_font_44);
 
 // Fonts for each screen size
 struct Fonts {
-    const lv_font_t *light;     // light tile names
-    const lv_font_t *text;      // nav and domestic names, settings text
-    const lv_font_t *icon;      // the bulb on light tiles
-    const lv_font_t *heading;   // group headings, title, "Settings"
+    const lv_font_t *light;     // names on tiles with a bulb above
+    const lv_font_t *text;      // other switch names, settings text
+    const lv_font_t *icon;      // the bulb on bulb tiles
+    const lv_font_t *heading;   // group headings, title, "Settings", setup captions
     const lv_font_t *gear;      // settings gear in the header
+    const lv_font_t *small;     // FAULT and NO SIGNAL tags
 };
 static const Fonts FONTS_SMALL = {   // 800 x 480
     &panel_font_24, &panel_font_28, &panel_font_36, &lv_font_montserrat_20, &lv_font_montserrat_28,
+    &lv_font_montserrat_14,
 };
 static const Fonts FONTS_LARGE = {   // 1024 x 600
     &panel_font_30, &panel_font_36, &panel_font_44, &lv_font_montserrat_24, &lv_font_montserrat_36,
+    &lv_font_montserrat_20,
 };
 static const Fonts *F = &FONTS_SMALL;
 
 // ---------- colours ----------
 
 struct Palette {
-    uint32_t bg, bar, off, off_text, on, on_text, label, accent;
+    uint32_t bg, bar, off, off_text, on, on_text, label, accent, fault, fault_text, fault_border;
 };
 static const Palette DAY = {
     0x0B0F14,   // bg
@@ -50,6 +55,9 @@ static const Palette DAY = {
     0x000000,   // text on an on switch
     0x6F7C8A,   // group headings
     0x2FB24C,   // slider and toggle
+    0xC0392B,   // switch in fault
+    0xFFFFFF,   // text on a fault
+    0xFF6B5A,   // fault outline
 };
 static const Palette NIGHT = {
     0x000000,
@@ -60,6 +68,9 @@ static const Palette NIGHT = {
     0xFF5A4A,
     0x5A1818,
     0x8B1A1A,
+    0x2A0000,
+    0xFF8A70,
+    0xFF3020,
 };
 
 // ---------- spacing ----------
@@ -72,10 +83,9 @@ static int BAR_H;        // header bar                              44
 static int M;            // margin round the edge                   20
 static int M_TOP;        // gap under the header bar                12
 static int G;            // gap between buttons                     14
-static int SG;           // gap between the nav and domestic groups 18
-static int SPLIT;        // gap between the lights and the right    30
+static int SG;           // gap between groups in a column          18
+static int SPLIT;        // gap between columns of groups           30
 static int HH;           // group heading height                    26
-static int RIGHT_COL_W;  // wide enough for "Instruments"           194
 
 static void set_spacing() {
     BAR_H = px(44);
@@ -85,29 +95,28 @@ static void set_spacing() {
     SG = px(18);
     SPLIT = px(30);
     HH = px(26);
-    RIGHT_COL_W = px(194);
-    // Any extra width (the 5B is 1024 wide, 1000 after scaling) goes to the light tiles,
-    // which leaves the light names and "Instruments" with similar room either side.
 }
 
 static const int MIN_BRIGHTNESS = 20;
-
-static const char *BULB = "💡 ";   // 4-byte emoji + space
-
-enum Style { TEXT, ICON_ABOVE };
+static const char *BULB = "💡";
 
 // ---------- state ----------
 
-static bool state[NUM_CIRCUITS];
-static lv_obj_t *btns[NUM_CIRCUITS];
+static CircuitState st[MAX_CIRCUITS];
+static lv_obj_t *btns[MAX_CIRCUITS];
+static lv_obj_t *tags[MAX_CIRCUITS];   // FAULT / NO SIGNAL label on each switch
 static int brightness = 100;
 static bool night = false;
 
 static lv_obj_t *dimmer = nullptr;     // dark overlay for brightness
 static lv_obj_t *settings = nullptr;   // settings panel (with backdrop), when open
+static lv_obj_t *setup_panel = nullptr;      // circuit setup panel, when open
+static lv_obj_t *units_lbl = nullptr;  // switch units list on the setup panel
+static lv_timer_t *setup_timer = nullptr;
+static lv_obj_t *confirm = nullptr;    // "Turn X on?" dialog, when open
 
 // Shared styles, so night mode can recolour everything at once
-static lv_style_t st_screen, st_bar, st_btn, st_btn_on, st_label, st_card,
+static lv_style_t st_screen, st_bar, st_btn, st_btn_on, st_btn_fault, st_btn_nosig, st_label, st_card,
                   st_slider_main, st_slider_ind, st_knob;
 
 // ---------- palette ----------
@@ -121,6 +130,9 @@ static void apply_palette() {
     lv_style_set_text_color(&st_btn, lv_color_hex(p.off_text));
     lv_style_set_bg_color(&st_btn_on, lv_color_hex(p.on));
     lv_style_set_text_color(&st_btn_on, lv_color_hex(p.on_text));
+    lv_style_set_bg_color(&st_btn_fault, lv_color_hex(p.fault));
+    lv_style_set_text_color(&st_btn_fault, lv_color_hex(p.fault_text));
+    lv_style_set_border_color(&st_btn_fault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_label, lv_color_hex(p.label));
     lv_style_set_bg_color(&st_card, lv_color_hex(p.bar));
     lv_style_set_border_color(&st_card, lv_color_hex(p.off));
@@ -152,6 +164,13 @@ static void init_styles() {
 
     lv_style_init(&st_btn_on);
 
+    lv_style_init(&st_btn_fault);
+    lv_style_set_border_width(&st_btn_fault, px(3));
+
+    lv_style_init(&st_btn_nosig);   // greyed out
+    lv_style_set_bg_opa(&st_btn_nosig, LV_OPA_40);
+    lv_style_set_text_opa(&st_btn_nosig, LV_OPA_50);
+
     lv_style_init(&st_label);
 
     lv_style_init(&st_card);
@@ -169,89 +188,317 @@ static void init_styles() {
     lv_style_set_pad_all(&st_knob, px(10));   // bigger knob, easier to grab
 }
 
+// A full-screen dark backdrop on the top layer, with a card in the middle.
+static lv_obj_t *make_card(lv_obj_t *backdrop, int width) {
+    lv_obj_t *card = lv_obj_create(backdrop);
+    lv_obj_remove_style_all(card);
+    lv_obj_add_style(card, &st_card, 0);
+    lv_obj_set_size(card, width, LV_SIZE_CONTENT);
+    lv_obj_center(card);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(card, px(12), 0);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    return card;
+}
+
+static lv_obj_t *make_backdrop() {
+    lv_obj_t *b = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(b);
+    lv_obj_set_size(b, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(b, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_60, 0);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    return b;
+}
+
+static lv_obj_t *card_title(lv_obj_t *card, const char *text) {
+    lv_obj_t *title = lv_label_create(card);
+    lv_label_set_text(title, text);
+    lv_obj_add_style(title, &st_label, 0);
+    lv_obj_set_style_text_font(title, F->heading, 0);
+    lv_obj_set_style_text_letter_space(title, px(2), 0);
+    return title;
+}
+
+static lv_obj_t *card_button(lv_obj_t *parent, const char *text, int w, lv_event_cb_t cb, void *user) {
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_remove_style_all(b);
+    lv_obj_add_style(b, &st_btn, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_set_size(b, w, px(60));
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_font(l, F->text, 0);
+    lv_obj_center(l);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
+    return b;
+}
+
+// ---------- confirm dialog ----------
+
+static int confirm_idx = -1;
+static bool confirm_on = false;
+
+static void close_confirm() {
+    if (confirm) { lv_obj_delete_async(confirm); confirm = nullptr; }
+}
+
+static void open_confirm(int idx, bool on) {
+    close_confirm();
+    confirm_idx = idx;
+    confirm_on = on;
+    confirm = make_backdrop();
+    lv_obj_add_event_cb(confirm, [](lv_event_t *e) {
+        if (lv_event_get_target(e) == lv_event_get_current_target(e)) close_confirm();
+    }, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *card = make_card(confirm, px(520));
+    char q[NAME_LEN + 24];
+    snprintf(q, sizeof(q), "Turn %s %s?", cfg.c[idx].name, on ? "on" : "off");
+    lv_obj_t *l = lv_label_create(card);
+    lv_label_set_text(l, q);
+    lv_obj_set_style_text_font(l, F->text, 0);
+    lv_obj_set_width(l, LV_PCT(100));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+
+    lv_obj_t *row = lv_obj_create(card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    card_button(row, "Cancel", px(220), [](lv_event_t *) { close_confirm(); }, NULL);
+    lv_obj_t *yes = card_button(row, on ? "Turn on" : "Turn off", px(220), [](lv_event_t *) {
+        close_confirm();
+        if (confirm_idx >= 0 && confirm_idx < cfg.n) on_switch(confirm_idx, confirm_on);
+    }, NULL);
+    lv_obj_add_style(yes, &st_btn_on, 0);
+}
+
 // ---------- switches ----------
 
 static void switch_event(lv_event_t *e) {
     lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    state[idx] = lv_obj_has_state(btn, LV_STATE_CHECKED);
-    on_switch(idx, state[idx]);
+    bool on = lv_obj_has_state(btn, LV_STATE_CHECKED);
+    if (cfg.c[idx].confirm) {
+        // Put the button back until the switch is confirmed
+        if (on) lv_obj_remove_state(btn, LV_STATE_CHECKED);
+        else    lv_obj_add_state(btn, LV_STATE_CHECKED);
+        open_confirm(idx, on);
+        return;
+    }
+    on_switch(idx, on);
 }
 
-static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h,
-                       const lv_font_t *font, Style style) {
+static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool icon_above) {
+    const CircuitCfg &c = cfg.c[idx];
     lv_obj_t *btn = lv_button_create(scr);
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &st_btn, 0);
     lv_obj_add_style(btn, &st_btn_on, LV_STATE_CHECKED);
+    lv_obj_add_style(btn, &st_btn_fault, LV_STATE_USER_1);
+    lv_obj_add_style(btn, &st_btn_nosig, LV_STATE_DISABLED);
     lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
     lv_obj_set_pos(btn, x, y);
     lv_obj_set_size(btn, w, h);
     lv_obj_add_flag(btn, LV_OBJ_FLAG_CHECKABLE);
-    if (state[idx]) lv_obj_add_state(btn, LV_STATE_CHECKED);
 
-    const char *name = CIRCUITS[idx].name;
-    bool has_bulb = strncmp(name, BULB, strlen(BULB)) == 0;
-
-    if (style == ICON_ABOVE && has_bulb) {
+    const lv_font_t *font = icon_above ? F->light : F->text;
+    if (icon_above && c.bulb) {
         // Bulb on top, name underneath
         lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_row(btn, px(6), 0);
         lv_obj_t *icon = lv_label_create(btn);
-        lv_label_set_text(icon, "💡");
+        lv_label_set_text(icon, BULB);
         lv_obj_set_style_text_font(icon, F->icon, 0);
-        lv_obj_t *lbl = lv_label_create(btn);
-        lv_label_set_text(lbl, name + strlen(BULB));
-        lv_obj_set_style_text_font(lbl, font, 0);
     } else {
-        lv_obj_t *lbl = lv_label_create(btn);
-        lv_label_set_text(lbl, name);
-        lv_obj_set_style_text_font(lbl, font, 0);
-        lv_obj_center(lbl);
+        lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     }
+    char text[NAME_LEN + 8];
+    snprintf(text, sizeof(text), "%s%s", (c.bulb && !icon_above) ? "💡 " : "", c.name);
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_label_set_text(lbl, text);
+    lv_obj_set_style_text_font(lbl, font, 0);
+    lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(lbl, w - px(12));
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
+
+    // FAULT / NO SIGNAL tag in the top corner, hidden until needed
+    lv_obj_t *tag = lv_label_create(btn);
+    lv_obj_add_flag(tag, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_style_text_font(tag, F->small, 0);
+    lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -px(4), px(2));
+    lv_obj_add_flag(tag, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_add_event_cb(btn, switch_event, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)idx);
     btns[idx] = btn;
+    tags[idx] = tag;
+    st[idx] = CS_OFF;
 }
 
-static void add_heading(lv_obj_t *scr, const char *text, int x, int y, int w) {
+static void add_heading(lv_obj_t *scr, const char *name, int x, int y, int w) {
+    char up[NAME_LEN];
+    int i = 0;
+    for (; name[i] && i < NAME_LEN - 1; i++) up[i] = toupper((unsigned char)name[i]);
+    up[i] = 0;
     lv_obj_t *lbl = lv_label_create(scr);
-    lv_label_set_text(lbl, text);
+    lv_label_set_text(lbl, up);
     lv_obj_add_style(lbl, &st_label, 0);
     lv_obj_set_style_text_font(lbl, F->heading, 0);
     lv_obj_set_style_text_letter_space(lbl, px(2), 0);
     lv_obj_set_width(lbl, w);
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
     lv_obj_set_pos(lbl, x + px(2), y);
 }
 
-// A group heading and its switches in a grid. Moves y down past it.
-static void section(lv_obj_t *scr, Group g, int x, int &y, int w, int cols, int row_h,
-                    const lv_font_t *font, Style style) {
-    int items[NUM_CIRCUITS], n = 0;
-    for (int i = 0; i < NUM_CIRCUITS; i++)
-        if (CIRCUITS[i].group == g) items[n++] = i;
+// ---------- automatic layout ----------
+//
+// The groups keep their order and are placed in columns, left to right; a column
+// can hold several groups one above the other. Every way of splitting the groups
+// into columns, and every number of button columns (1-4) within each, is tried.
+// Column widths follow what the names need. The winner is the layout whose
+// smallest button is biggest, without cutting any name short or making a button
+// too short to tap; ties go to squarer buttons, then fewer columns. Groups with a bulb on every circuit get bulb-above tiles if tall enough.
 
-    add_heading(scr, GROUP_NAMES[g], x, y, w);
-    y += HH;
-    const int cw = (w - (cols - 1) * G) / cols;
-    const int rows = (n + cols - 1) / cols;
-    for (int i = 0; i < n; i++) {
-        int r = i / cols, c = i % cols;
-        add_switch(scr, items[i], x + c * (cw + G), y + r * (row_h + G), cw, row_h, font, style);
+struct GroupBox {
+    int g, n;
+    int items[MAX_CIRCUITS];
+    int need;      // narrowest button that fits the longest name
+    bool icons;    // every circuit has a bulb
+};
+
+struct Layout {
+    int ncol;
+    int start[MAX_GROUPS + 1];   // first group of each column, then k
+    int cc[MAX_GROUPS];          // button columns in each column
+    int colw[MAX_GROUPS], tw[MAX_GROUPS], rowh[MAX_GROUPS];
+    int score;
+};
+
+static const int ICON_MIN_H = 88;   // tall enough for a bulb above the name (scaled)
+static const int MAX_ROW_H = 170;   // buttons no taller than this (scaled)
+
+static int text_width(const char *s, const lv_font_t *f) {
+    lv_point_t p;
+    lv_text_get_size(&p, s, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return p.x;
+}
+
+static bool evaluate(const GroupBox *gb, int k, Layout &L, int top) {
+    const int availW = W - 2 * M - (L.ncol - 1) * SPLIT;
+    const int colH = H - top - M;
+    int weight[MAX_GROUPS], wsum = 0;
+    for (int j = 0; j < L.ncol; j++) {
+        int need = 0, maxn = 0;
+        for (int g = L.start[j]; g < L.start[j + 1]; g++) {
+            need = max(need, gb[g].need);
+            maxn = max(maxn, gb[g].n);
+        }
+        if (L.cc[j] > maxn) return false;   // more button columns than buttons
+        weight[j] = L.cc[j] * need;
+        wsum += weight[j];
     }
-    y += rows * row_h + (rows - 1) * G + SG;
+    int smallest = INT32_MAX, diff = 0;
+    for (int j = 0; j < L.ncol; j++) {
+        L.colw[j] = availW * weight[j] / wsum;
+        L.tw[j] = (L.colw[j] - (L.cc[j] - 1) * G) / L.cc[j];
+        int ng = L.start[j + 1] - L.start[j], R = 0;
+        for (int g = L.start[j]; g < L.start[j + 1]; g++) R += (gb[g].n + L.cc[j] - 1) / L.cc[j];
+        int rowh = (colH - ng * HH - (ng - 1) * SG - (R - ng) * G) / R;
+        L.rowh[j] = min(rowh, px(MAX_ROW_H));
+        for (int g = L.start[j]; g < L.start[j + 1]; g++) {
+            int s = min(L.tw[j], L.rowh[j]);
+            if (L.tw[j] < gb[g].need) s = L.tw[j] - gb[g].need - 10000;   // a name won't fit
+            if (L.rowh[j] < px(36)) s -= 20000;                            // too short to tap: worse
+            smallest = min(smallest, s);
+            diff = max(diff, abs(L.tw[j] - L.rowh[j]));
+        }
+    }
+    // Biggest smallest button first; between equals, the squarest buttons
+    L.score = smallest * 1000 - min(999, diff);
+    return true;
+}
+
+static void layout(lv_obj_t *scr, int top) {
+    static GroupBox gb[MAX_GROUPS];
+    int k = 0;
+    for (int g = 0; g < cfg.n_groups; g++) {
+        GroupBox &b = gb[k];
+        b.g = g;
+        b.n = 0;
+        b.icons = true;
+        for (int i = 0; i < cfg.n; i++) {
+            if (cfg.c[i].group != g) continue;
+            b.items[b.n++] = i;
+            if (!cfg.c[i].bulb) b.icons = false;
+        }
+        if (!b.n) continue;   // empty groups aren't shown
+        b.need = 0;
+        for (int i = 0; i < b.n; i++) {
+            const CircuitCfg &c = cfg.c[b.items[i]];
+            char text[NAME_LEN + 8];
+            snprintf(text, sizeof(text), "%s%s", (c.bulb && !b.icons) ? "💡 " : "", c.name);
+            b.need = max(b.need, text_width(text, b.icons ? F->light : F->text) + px(20));
+        }
+        k++;
+    }
+
+    if (k == 0) {
+        lv_obj_t *hint = lv_label_create(scr);
+        lv_label_set_text(hint, "No circuits set up yet.\nTap " LV_SYMBOL_SETTINGS " then Set up circuits.");
+        lv_obj_add_style(hint, &st_label, 0);
+        lv_obj_set_style_text_font(hint, F->heading, 0);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(hint, LV_ALIGN_CENTER, 0, BAR_H / 2);
+        return;
+    }
+
+    Layout best;
+    best.score = INT32_MIN;
+    for (int splits = 0; splits < k; splits++) {          // fewer columns first
+        for (int mask = 0; mask < (1 << (k - 1)); mask++) {
+            if (__builtin_popcount(mask) != splits) continue;
+            Layout L;
+            L.ncol = 0;
+            L.start[L.ncol++] = 0;
+            for (int b = 0; b < k - 1; b++) if (mask & (1 << b)) L.start[L.ncol++] = b + 1;
+            L.start[L.ncol] = k;
+            int combos = 1;
+            for (int j = 0; j < L.ncol; j++) combos *= 4;
+            for (int combo = 0; combo < combos; combo++) {
+                int t = combo;
+                for (int j = 0; j < L.ncol; j++) { L.cc[j] = t % 4 + 1; t /= 4; }
+                if (evaluate(gb, k, L, top) && L.score > best.score) best = L;
+            }
+        }
+    }
+
+    int x = M;
+    for (int j = 0; j < best.ncol; j++) {
+        int y = top;
+        for (int g = best.start[j]; g < best.start[j + 1]; g++) {
+            const GroupBox &b = gb[g];
+            add_heading(scr, cfg.groups[b.g], x, y, best.colw[j]);
+            y += HH;
+            bool icon_above = b.icons && best.rowh[j] >= px(ICON_MIN_H);
+            int cc = best.cc[j];
+            for (int i = 0; i < b.n; i++) {
+                int r = i / cc, c = i % cc;
+                add_switch(scr, b.items[i], x + c * (best.tw[j] + G), y + r * (best.rowh[j] + G),
+                           best.tw[j], best.rowh[j], icon_above);
+            }
+            int rows = (b.n + cc - 1) / cc;
+            y += rows * best.rowh[j] + (rows - 1) * G + SG;
+        }
+        x += best.colw[j] + SPLIT;
+    }
 }
 
 // ---------- settings panel ----------
 
-static void close_settings(lv_event_t *e) {
-    // Backdrop taps close it; taps on the panel itself don't
-    if (lv_event_get_target(e) != lv_event_get_current_target(e)) return;
-    if (settings) {
-        lv_obj_delete_async(settings);
-        settings = nullptr;
-    }
+static void close_settings() {
+    if (settings) { lv_obj_delete_async(settings); settings = nullptr; }
 }
 
 static void brightness_event(lv_event_t *e) {
@@ -281,32 +528,20 @@ static lv_obj_t *settings_row(lv_obj_t *card, const char *text) {
     return row;
 }
 
+static void open_setup();
+
 void ui_open_settings() {
     if (settings) return;
 
     // Backdrop over the whole screen; tap it to close
-    settings = lv_obj_create(lv_layer_top());
-    lv_obj_remove_style_all(settings);
-    lv_obj_set_size(settings, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_bg_color(settings, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(settings, LV_OPA_60, 0);
-    lv_obj_add_flag(settings, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(settings, close_settings, LV_EVENT_CLICKED, NULL);
+    settings = make_backdrop();
+    lv_obj_add_event_cb(settings, [](lv_event_t *e) {
+        // Backdrop taps close it; taps on the panel itself don't
+        if (lv_event_get_target(e) == lv_event_get_current_target(e)) close_settings();
+    }, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *card = lv_obj_create(settings);
-    lv_obj_remove_style_all(card);
-    lv_obj_add_style(card, &st_card, 0);
-    lv_obj_set_size(card, px(560), LV_SIZE_CONTENT);
-    lv_obj_center(card);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(card, px(12), 0);
-    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t *title = lv_label_create(card);
-    lv_label_set_text(title, "Settings");
-    lv_obj_add_style(title, &st_label, 0);
-    lv_obj_set_style_text_font(title, F->heading, 0);
-    lv_obj_set_style_text_letter_space(title, px(2), 0);
+    lv_obj_t *card = make_card(settings, px(560));
+    card_title(card, "Settings");
 
     // Brightness
     lv_obj_t *row = settings_row(card, "Brightness");
@@ -336,36 +571,106 @@ void ui_open_settings() {
     if (night) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, night_event, LV_EVENT_VALUE_CHANGED, NULL);
 
+    // Set up circuits: the whole row is the button
+    row = settings_row(card, "Set up circuits");
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(row, lv_color_white(), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(row, LV_OPA_10, LV_STATE_PRESSED);
+    lv_obj_t *arrow = lv_label_create(row);
+    lv_label_set_text(arrow, LV_SYMBOL_RIGHT);
+    lv_obj_set_style_text_font(arrow, F->heading, 0);
+    lv_obj_add_event_cb(row, [](lv_event_t *) { close_settings(); open_setup(); }, LV_EVENT_CLICKED, NULL);
+
     // Done
-    lv_obj_t *done = lv_button_create(card);
-    lv_obj_remove_style_all(done);
-    lv_obj_add_style(done, &st_btn, 0);
-    lv_obj_set_size(done, LV_PCT(100), px(60));
-    lv_obj_t *dl = lv_label_create(done);
-    lv_label_set_text(dl, "Done");
-    lv_obj_set_style_text_font(dl, F->text, 0);
-    lv_obj_center(dl);
-    lv_obj_add_event_cb(done, [](lv_event_t *) {
-        if (settings) { lv_obj_delete_async(settings); settings = nullptr; }
-    }, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *done = card_button(card, "Done", LV_PCT(100), [](lv_event_t *) { close_settings(); }, NULL);
+    (void)done;
+}
+
+// ---------- circuit setup panel ----------
+// Wi-Fi is on while this is open. Two QR codes: join the Wi-Fi, then open the page.
+
+static void refresh_units(lv_timer_t *) {
+    if (!units_lbl) return;
+    static char buf[256];
+    units_summary(buf, sizeof(buf));
+    lv_label_set_text(units_lbl, buf);
+}
+
+void ui_close_setup() {
+    if (!setup_panel) return;
+    if (setup_timer) { lv_timer_delete(setup_timer); setup_timer = nullptr; }
+    lv_obj_delete_async(setup_panel);
+    setup_panel = nullptr;
+    units_lbl = nullptr;
+    on_setup_close();
+}
+
+static lv_obj_t *qr_block(lv_obj_t *parent, const char *data, const char *caption) {
+    lv_obj_t *col = lv_obj_create(parent);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_size(col, px(330), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(col, px(8), 0);
+
+    lv_obj_t *qr = lv_qrcode_create(col);
+    lv_qrcode_set_size(qr, px(150));
+    lv_qrcode_set_dark_color(qr, lv_color_black());
+    lv_qrcode_set_light_color(qr, lv_color_white());
+    lv_obj_set_style_border_color(qr, lv_color_white(), 0);   // quiet zone, so phones can read it
+    lv_obj_set_style_border_width(qr, px(8), 0);
+    lv_qrcode_update(qr, data, strlen(data));
+
+    lv_obj_t *l = lv_label_create(col);
+    lv_label_set_text(l, caption);
+    lv_obj_set_style_text_font(l, F->heading, 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    return col;
+}
+
+static void open_setup() {
+    if (setup_panel) return;
+    setup_panel = make_backdrop();
+    lv_obj_t *card = make_card(setup_panel, px(740));
+    lv_obj_set_style_pad_all(card, px(16), 0);
+    lv_obj_set_style_pad_row(card, px(8), 0);
+    card_title(card, "Set up circuits");
+
+    if (!on_setup_open()) {
+        lv_obj_t *l = lv_label_create(card);
+        lv_label_set_text(l, "Wi-Fi didn't start. Try again, or restart the screen.");
+        lv_obj_set_style_text_font(l, F->heading, 0);
+    } else {
+        lv_obj_t *row = lv_obj_create(card);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+        static char wifi[96], cap1[96], cap2[96];
+        snprintf(wifi, sizeof(wifi), "WIFI:T:WPA;S:%s;P:%s;;", setup_ssid(), setup_password());
+        snprintf(cap1, sizeof(cap1), "1. Join the Wi-Fi\n%s\nPassword %s", setup_ssid(), setup_password());
+        snprintf(cap2, sizeof(cap2), "2. Open the setup page\n%s", setup_url());
+        qr_block(row, wifi, cap1);
+        qr_block(row, setup_url(), cap2);
+
+        units_lbl = lv_label_create(card);
+        lv_obj_add_style(units_lbl, &st_label, 0);
+        lv_obj_set_style_text_font(units_lbl, F->heading, 0);
+        refresh_units(nullptr);
+        setup_timer = lv_timer_create(refresh_units, 1000, NULL);
+    }
+
+    card_button(card, "Done", LV_PCT(100), [](lv_event_t *) { ui_close_setup(); }, NULL);
 }
 
 // ---------- the panel ----------
 
-void ui_create(int saved_brightness, bool saved_night) {
-    brightness = LV_CLAMP(MIN_BRIGHTNESS, saved_brightness, 100);
-    night = saved_night;
-
-    // Size everything for the screen we're on
-    W = lv_display_get_horizontal_resolution(NULL);
-    H = lv_display_get_vertical_resolution(NULL);
-    F = (H >= 600) ? &FONTS_LARGE : &FONTS_SMALL;
-    set_spacing();
-    init_styles();
-
+static void build() {
     lv_obj_t *scr = lv_screen_active();
-    lv_obj_add_style(scr, &st_screen, 0);
-    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clean(scr);
+    memset(btns, 0, sizeof(btns));
+    memset(tags, 0, sizeof(tags));
 
     // Header bar
     lv_obj_t *bar = lv_obj_create(scr);
@@ -375,8 +680,12 @@ void ui_create(int saved_brightness, bool saved_night) {
     lv_obj_set_pos(bar, 0, 0);
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
 
+    char up[NAME_LEN];
+    int i = 0;
+    for (; cfg.title[i] && i < NAME_LEN - 1; i++) up[i] = toupper((unsigned char)cfg.title[i]);
+    up[i] = 0;
     lv_obj_t *title = lv_label_create(bar);
-    lv_label_set_text(title, "KELPIE");
+    lv_label_set_text(title, up);
     lv_obj_set_style_text_font(title, F->heading, 0);
     lv_obj_set_style_text_letter_space(title, px(4), 0);
     lv_obj_align(title, LV_ALIGN_LEFT_MID, M + px(2), 0);
@@ -394,22 +703,25 @@ void ui_create(int saved_brightness, bool saved_night) {
     lv_obj_center(gl);
     lv_obj_add_event_cb(gear, [](lv_event_t *) { ui_open_settings(); }, LV_EVENT_CLICKED, NULL);
 
-    // Switches
-    const int top = BAR_H + M_TOP;
-    const int right_w = 2 * RIGHT_COL_W + G;
-    const int right_x = W - M - right_w;
-    const int left_w = right_x - SPLIT - M;
+    layout(scr, BAR_H + M_TOP);
+}
 
-    // Left: lights, 3 x 3, filling the height
-    int y = top;
-    const int light_h = (H - top - M - HH - 2 * G) / 3;
-    section(scr, LIGHTS, M, y, left_w, 3, light_h, F->light, ICON_ABOVE);
+void ui_create(int saved_brightness, bool saved_night) {
+    brightness = LV_CLAMP(MIN_BRIGHTNESS, saved_brightness, 100);
+    night = saved_night;
 
-    // Right: nav above domestic, 2 columns each
-    y = top;
-    const int row_h = (H - top - M - 2 * HH - SG - 2 * G) / 4;
-    section(scr, NAV, right_x, y, right_w, 2, row_h, F->text, TEXT);
-    section(scr, DOMESTIC, right_x, y, right_w, 2, row_h, F->text, TEXT);
+    // Size everything for the screen we're on
+    W = lv_display_get_horizontal_resolution(NULL);
+    H = lv_display_get_vertical_resolution(NULL);
+    F = (H >= 600) ? &FONTS_LARGE : &FONTS_SMALL;
+    set_spacing();
+    init_styles();
+
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_add_style(scr, &st_screen, 0);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    build();
 
     // Brightness overlay, above everything (including settings) but not touchable
     dimmer = lv_obj_create(lv_layer_sys());
@@ -422,11 +734,26 @@ void ui_create(int saved_brightness, bool saved_night) {
     apply_brightness();
 }
 
-void ui_set_state(int circuit, bool on) {
-    if (circuit < 0 || circuit >= NUM_CIRCUITS) return;
-    state[circuit] = on;
+void ui_rebuild() {
+    close_confirm();
+    build();
+}
+
+void ui_set_state(int circuit, CircuitState s) {
+    if (circuit < 0 || circuit >= cfg.n) return;
     lv_obj_t *btn = btns[circuit];
-    if (!btn) return;
-    if (on) lv_obj_add_state(btn, LV_STATE_CHECKED);
-    else    lv_obj_remove_state(btn, LV_STATE_CHECKED);
+    if (!btn || st[circuit] == s) return;
+    st[circuit] = s;
+    if (s == CS_ON || s == CS_FAULT) lv_obj_add_state(btn, LV_STATE_CHECKED);
+    else                             lv_obj_remove_state(btn, LV_STATE_CHECKED);
+    if (s == CS_FAULT) lv_obj_add_state(btn, LV_STATE_USER_1);
+    else               lv_obj_remove_state(btn, LV_STATE_USER_1);
+    if (s == CS_NOSIGNAL) lv_obj_add_state(btn, LV_STATE_DISABLED);
+    else                  lv_obj_remove_state(btn, LV_STATE_DISABLED);
+
+    lv_obj_t *tag = tags[circuit];
+    if (s == CS_FAULT)         lv_label_set_text(tag, LV_SYMBOL_WARNING " FAULT");
+    else if (s == CS_NOSIGNAL) lv_label_set_text(tag, "NO SIGNAL");
+    if (s == CS_FAULT || s == CS_NOSIGNAL) lv_obj_remove_flag(tag, LV_OBJ_FLAG_HIDDEN);
+    else                                   lv_obj_add_flag(tag, LV_OBJ_FLAG_HIDDEN);
 }

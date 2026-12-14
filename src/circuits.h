@@ -1,36 +1,35 @@
 #pragma once
 #include <stdint.h>
 
-// The 16 circuits, in your order. Board and channel are the Waveshare relay (1-based).
-// "💡 " at the start of a name shows as a lightbulb (the fonts only have 💡, no other emoji).
+// Factory default layout, used until a layout is saved from the setup page
+// (gear, then "Set up circuits"). After that the saved layout is used instead.
 
-enum Group { LIGHTS, NAV, DOMESTIC };
-static const char *GROUP_NAMES[] = { "LIGHTS", "NAV", "DOMESTIC" };
+static const char *DEFAULT_TITLE = "KELPIE";
+static const char *DEFAULT_GROUPS[] = { "Lights", "Nav", "Domestic" };
 
-struct Circuit {
+struct DefaultCircuit {
     const char *name;
-    uint8_t board;
-    uint8_t channel;
-    Group group;
+    bool bulb;         // show a lightbulb
+    uint8_t unit;      // switch unit ID (NMEA 2000 bank instance)
+    uint8_t channel;   // 1-8
+    uint8_t group;     // index into DEFAULT_GROUPS
 };
 
-static const Circuit CIRCUITS[] = {
-    { "💡 Nav",      1, 1, LIGHTS },
-    { "💡 Tri",      1, 2, LIGHTS },
-    { "💡 Stern",    1, 3, LIGHTS },
-    { "💡 Anchor",   1, 4, LIGHTS },
-    { "💡 Deck",     1, 5, LIGHTS },
-    { "💡 Steam",    1, 6, LIGHTS },
-    { "💡 Cabin 1",  1, 7, LIGHTS },
-    { "💡 Cabin 2",  1, 8, LIGHTS },
-    { "💡 Engine",   2, 1, LIGHTS },
-    { "VHF",         2, 2, NAV },
-    { "Instruments", 2, 3, NAV },
-    { "Autopilot",   2, 4, NAV },
-    { "Fridge",      2, 5, DOMESTIC },
-    { "Water",       2, 6, DOMESTIC },
-    { "Sockets",     2, 7, DOMESTIC },
-    { "Spare",       2, 8, DOMESTIC },
+static const DefaultCircuit DEFAULT_CIRCUITS[] = {
+    { "Nav",         true,  1, 1, 0 },
+    { "Tri",         true,  1, 2, 0 },
+    { "Stern",       true,  1, 3, 0 },
+    { "Anchor",      true,  1, 4, 0 },
+    { "Deck",        true,  1, 5, 0 },
+    { "Steam",       true,  1, 6, 0 },
+    { "Cabin 1",     true,  1, 7, 0 },
+    { "Cabin 2",     true,  1, 8, 0 },
+    { "Engine",      true,  2, 1, 0 },
+    { "VHF",         false, 2, 2, 1 },
+    { "Instruments", false, 2, 3, 1 },
+    { "Autopilot",   false, 2, 4, 1 },
+    { "Fridge",      false, 2, 5, 2 },
+    { "Water",       false, 2, 6, 2 },
+    { "Sockets",     false, 2, 7, 2 },
+    { "Spare",       false, 2, 8, 2 },
 };
-
-#define NUM_CIRCUITS (int)(sizeof(CIRCUITS) / sizeof(CIRCUITS[0]))
