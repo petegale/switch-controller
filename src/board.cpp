@@ -1,0 +1,231 @@
+#include "board.h"
+#include <Arduino.h>
+#include <Wire.h>
+#include <lvgl.h>
+#include <esp_lcd_panel_ops.h>
+#include <esp_lcd_panel_rgb.h>
+#include <esp_heap_caps.h>
+
+// ---- Screen size and timings ----
+// Two Waveshare boards with the same pins and IO expander; only the panel differs.
+// The PlatformIO environment picks one (BOARD_LCD_5B is set by the [env:lcd_5b] build).
+// Timings are from Waveshare's ESP32_Display_Panel board files.
+#if defined(BOARD_LCD_5B)
+// ESP32-S3-Touch-LCD-5B: 1024 x 600
+#define LCD_W 1024
+#define LCD_H 600
+#define LCD_PCLK_HZ (21 * 1000 * 1000)
+#define LCD_HPW 24
+#define LCD_HBP 160
+#define LCD_HFP 160
+#define LCD_VPW 2
+#define LCD_VBP 23
+#define LCD_VFP 12
+#else
+// ESP32-S3-Touch-LCD-4.3B: 800 x 480
+#define LCD_W 800
+#define LCD_H 480
+#define LCD_PCLK_HZ (16 * 1000 * 1000)
+#define LCD_HPW 4
+#define LCD_HBP 8
+#define LCD_HFP 8
+#define LCD_VPW 4
+#define LCD_VBP 8
+#define LCD_VFP 8
+#endif
+
+// ---- Pins (identical on the 4.3B and 5B) ----
+#define PIN_HSYNC 46
+#define PIN_VSYNC 3
+#define PIN_DE    5
+#define PIN_PCLK  7
+// RGB565 data lines in order: B3-B7, G2-G7, R3-R7
+static const int DATA_PINS[16] = {
+    14, 38, 18, 17, 10,         // B3..B7
+    39, 0, 45, 48, 47, 21,      // G2..G7
+    1, 2, 42, 41, 40,           // R3..R7
+};
+
+#define PIN_SDA    8
+#define PIN_SCL    9
+#define PIN_TP_INT 4
+
+// CH422G uses fixed I2C addresses per function
+#define CH422G_MODE 0x24
+#define CH422G_OUT  0x38
+// Output bits: EXIO1 = touch reset, EXIO2 = backlight, EXIO3 = LCD reset
+#define EXIO_TP_RST (1 << 1)
+#define EXIO_BL     (1 << 2)
+#define EXIO_LCD_RST (1 << 3)
+
+#define GT911_ADDR 0x5D
+
+static esp_lcd_panel_handle_t panel = nullptr;
+
+// ---------- CH422G ----------
+static void ch422g_write(uint8_t addr, uint8_t val) {
+    Wire.beginTransmission(addr);
+    Wire.write(val);
+    Wire.endTransmission();
+}
+
+// Reset the touch controller so it comes up on address 0x5D, and turn on the backlight.
+static void expander_and_touch_reset() {
+    ch422g_write(CH422G_MODE, 0x01);                          // IO pins as outputs
+    ch422g_write(CH422G_OUT, EXIO_BL | EXIO_LCD_RST | (1 << 5)); // touch held in reset
+    delay(100);
+    pinMode(PIN_TP_INT, OUTPUT);
+    digitalWrite(PIN_TP_INT, LOW);                            // INT low at reset -> 0x5D
+    delay(100);
+    ch422g_write(CH422G_OUT, EXIO_BL | EXIO_LCD_RST | (1 << 5) | EXIO_TP_RST);
+    delay(200);
+    pinMode(PIN_TP_INT, INPUT);
+}
+
+// ---------- Backlight and sleep ----------
+static bool asleep = false;    // backlight off, waiting for a touch
+static bool swallow = false;   // the touch that woke the screen: ignore it until the finger lifts
+
+static void set_backlight(bool on) {
+    ch422g_write(CH422G_OUT, (on ? EXIO_BL : 0) | EXIO_LCD_RST | (1 << 5) | EXIO_TP_RST);
+}
+
+void board_check_sleep(uint32_t timeout_ms) {
+    if (!asleep && lv_display_get_inactive_time(NULL) > timeout_ms) {
+        asleep = true;
+        set_backlight(false);
+        Serial.println("Screen asleep");
+    }
+}
+
+// ---------- GT911 ----------
+static bool gt911_read_reg(uint16_t reg, uint8_t *buf, size_t len) {
+    Wire.beginTransmission(GT911_ADDR);
+    Wire.write(reg >> 8);
+    Wire.write(reg & 0xFF);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(GT911_ADDR, len) != len) return false;
+    for (size_t i = 0; i < len; i++) buf[i] = Wire.read();
+    return true;
+}
+
+static void gt911_write_reg(uint16_t reg, uint8_t val) {
+    Wire.beginTransmission(GT911_ADDR);
+    Wire.write(reg >> 8);
+    Wire.write(reg & 0xFF);
+    Wire.write(val);
+    Wire.endTransmission();
+}
+
+static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
+    static bool pressed = false;
+    static int16_t lx = 0, ly = 0;
+
+    uint8_t status;
+    if (gt911_read_reg(0x814E, &status, 1) && (status & 0x80)) {
+        uint8_t points = status & 0x0F;
+        if (points > 0) {
+            uint8_t p[4];
+            if (gt911_read_reg(0x8150, p, 4)) {
+                lx = p[0] | (p[1] << 8);
+                ly = p[2] | (p[3] << 8);
+            }
+            pressed = true;
+        } else {
+            pressed = false;
+        }
+        gt911_write_reg(0x814E, 0);   // clear "buffer ready"
+    }
+    data->point.x = lx;
+    data->point.y = ly;
+
+    // A touch while asleep only wakes the screen; it doesn't press anything.
+    if (asleep && pressed) {
+        asleep = false;
+        swallow = true;
+        set_backlight(true);
+        lv_display_trigger_activity(NULL);
+        Serial.println("Screen awake");
+    }
+    if (swallow && !pressed) swallow = false;
+    data->state = (pressed && !asleep && !swallow) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+// ---------- LCD ----------
+static void lcd_init() {
+    esp_lcd_rgb_panel_config_t cfg = {};
+    cfg.clk_src = LCD_CLK_SRC_DEFAULT;
+    cfg.timings.pclk_hz = LCD_PCLK_HZ;
+    cfg.timings.h_res = LCD_W;
+    cfg.timings.v_res = LCD_H;
+    cfg.timings.hsync_pulse_width = LCD_HPW;
+    cfg.timings.hsync_back_porch = LCD_HBP;
+    cfg.timings.hsync_front_porch = LCD_HFP;
+    cfg.timings.vsync_pulse_width = LCD_VPW;
+    cfg.timings.vsync_back_porch = LCD_VBP;
+    cfg.timings.vsync_front_porch = LCD_VFP;
+    cfg.timings.flags.pclk_active_neg = 1;
+    cfg.data_width = 16;
+    cfg.bits_per_pixel = 16;
+    cfg.num_fbs = 1;
+    cfg.bounce_buffer_size_px = LCD_W * 10;   // keeps the picture stable while PSRAM is busy
+    cfg.dma_burst_size = 64;
+    cfg.hsync_gpio_num = PIN_HSYNC;
+    cfg.vsync_gpio_num = PIN_VSYNC;
+    cfg.de_gpio_num = PIN_DE;
+    cfg.pclk_gpio_num = PIN_PCLK;
+    cfg.disp_gpio_num = -1;
+    for (int i = 0; i < 16; i++) cfg.data_gpio_nums[i] = DATA_PINS[i];
+    cfg.flags.fb_in_psram = 1;
+
+    ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&cfg, &panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+}
+
+static uint8_t *rot_buf = nullptr;   // used when a portrait layout rotates the screen
+
+static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
+    lv_display_rotation_t rot = lv_display_get_rotation(disp);
+    lv_area_t a = *area;
+    if (rot != LV_DISPLAY_ROTATION_0) {
+        lv_color_format_t cf = lv_display_get_color_format(disp);
+        int32_t w = lv_area_get_width(area);
+        int32_t h = lv_area_get_height(area);
+        lv_display_rotate_area(disp, &a);
+        lv_draw_sw_rotate(px, rot_buf, w, h,
+                          lv_draw_buf_width_to_stride(w, cf),
+                          lv_draw_buf_width_to_stride(lv_area_get_width(&a), cf),
+                          rot, cf);
+        px = rot_buf;
+    }
+    // For RGB panels this copies into the frame buffer and returns straight away
+    esp_lcd_panel_draw_bitmap(panel, a.x1, a.y1, a.x2 + 1, a.y2 + 1, px);
+    lv_display_flush_ready(disp);
+}
+
+static uint32_t tick_cb() { return millis(); }
+
+void board_init() {
+    Wire.begin(PIN_SDA, PIN_SCL, 400000);
+    lcd_init();
+    expander_and_touch_reset();
+
+    lv_init();
+    lv_tick_set_cb(tick_cb);
+
+    lv_display_t *disp = lv_display_create(LCD_W, LCD_H);
+    // Two draw buffers in fast internal RAM, about 64 KB each on either screen
+    const size_t buf_px = LCD_W * (32000 / LCD_W);
+    const size_t buf_bytes = buf_px * sizeof(uint16_t);
+    void *buf1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    void *buf2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // Only used if the screen is ever rotated, so it can live in PSRAM
+    rot_buf = (uint8_t *)heap_caps_malloc(buf_bytes, MALLOC_CAP_SPIRAM);
+    lv_display_set_buffers(disp, buf1, buf2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(disp, flush_cb);
+
+    lv_indev_t *touch = lv_indev_create();
+    lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch, touch_read_cb);
+}
