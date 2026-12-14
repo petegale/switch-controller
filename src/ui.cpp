@@ -357,9 +357,10 @@ static void add_heading(lv_obj_t *scr, const char *name, int x, int y, int w) {
 // The groups keep their order and are placed in columns, left to right; a column
 // can hold several groups one above the other. Every way of splitting the groups
 // into columns, and every number of button columns (1-4) within each, is tried.
-// Column widths follow what the names need. The winner is the layout whose
-// smallest button is biggest, without cutting any name short or making a button
-// too short to tap; ties go to squarer buttons, then fewer columns. Groups with a bulb on every circuit get bulb-above tiles if tall enough.
+// Each column gets the width its names need, and spare width goes to bulb tiles.
+// The winner is the layout whose smallest button is biggest, without cutting any
+// name short or making a button too short to tap; ties go to squarer buttons.
+// A layout with fewer columns wins if its buttons are at least 90 % as big. Groups with a bulb on every circuit get bulb-above tiles if tall enough.
 
 struct GroupBox {
     int g, n;
@@ -373,7 +374,8 @@ struct Layout {
     int start[MAX_GROUPS + 1];   // first group of each column, then k
     int cc[MAX_GROUPS];          // button columns in each column
     int colw[MAX_GROUPS], tw[MAX_GROUPS], rowh[MAX_GROUPS];
-    int score;
+    int smallest;                // smallest button side (negative if something doesn't fit)
+    int score;                   // smallest, then squareness
 };
 
 static const int ICON_MIN_H = 88;   // tall enough for a bulb above the name (scaled)
@@ -388,20 +390,31 @@ static int text_width(const char *s, const lv_font_t *f) {
 static bool evaluate(const GroupBox *gb, int k, Layout &L, int top) {
     const int availW = W - 2 * M - (L.ncol - 1) * SPLIT;
     const int colH = H - top - M;
-    int weight[MAX_GROUPS], wsum = 0;
+    // Each column first gets the width its names need; any width left over goes to
+    // the columns of bulb tiles (or to all, if there are none).
+    int minw[MAX_GROUPS], extraw[MAX_GROUPS], total = 0, extra_sum = 0;
     for (int j = 0; j < L.ncol; j++) {
         int need = 0, maxn = 0;
+        bool icons = false;
         for (int g = L.start[j]; g < L.start[j + 1]; g++) {
             need = max(need, gb[g].need);
             maxn = max(maxn, gb[g].n);
+            icons |= gb[g].icons;
         }
         if (L.cc[j] > maxn) return false;   // more button columns than buttons
-        weight[j] = L.cc[j] * need;
-        wsum += weight[j];
+        minw[j] = L.cc[j] * need + (L.cc[j] - 1) * G;
+        total += minw[j];
+        extraw[j] = icons ? L.cc[j] : 0;
+        extra_sum += extraw[j];
     }
+    if (!extra_sum) for (int j = 0; j < L.ncol; j++) { extraw[j] = minw[j]; extra_sum += minw[j]; }
+    for (int j = 0; j < L.ncol; j++) {
+        if (total <= availW) L.colw[j] = minw[j] + (availW - total) * extraw[j] / extra_sum;
+        else                 L.colw[j] = availW * minw[j] / total;   // too narrow: everything shrinks
+    }
+
     int smallest = INT32_MAX, diff = 0;
     for (int j = 0; j < L.ncol; j++) {
-        L.colw[j] = availW * weight[j] / wsum;
         L.tw[j] = (L.colw[j] - (L.cc[j] - 1) * G) / L.cc[j];
         int ng = L.start[j + 1] - L.start[j], R = 0;
         for (int g = L.start[j]; g < L.start[j + 1]; g++) R += (gb[g].n + L.cc[j] - 1) / L.cc[j];
@@ -416,6 +429,7 @@ static bool evaluate(const GroupBox *gb, int k, Layout &L, int top) {
         }
     }
     // Biggest smallest button first; between equals, the squarest buttons
+    L.smallest = smallest;
     L.score = smallest * 1000 - min(999, diff);
     return true;
 }
@@ -439,7 +453,7 @@ static void layout(lv_obj_t *scr, int top) {
             const CircuitCfg &c = cfg.c[b.items[i]];
             char text[NAME_LEN + 8];
             snprintf(text, sizeof(text), "%s%s", (c.bulb && !b.icons) ? "💡 " : "", c.name);
-            b.need = max(b.need, text_width(text, b.icons ? F->light : F->text) + px(20));
+            b.need = max(b.need, text_width(text, b.icons ? F->light : F->text) + px(12));
         }
         k++;
     }
@@ -454,11 +468,11 @@ static void layout(lv_obj_t *scr, int top) {
         return;
     }
 
-    Layout best;
-    best.score = INT32_MIN;
-    for (int splits = 0; splits < k; splits++) {          // fewer columns first
-        for (int mask = 0; mask < (1 << (k - 1)); mask++) {
-            if (__builtin_popcount(mask) != splits) continue;
+    // The best layout for each number of columns
+    static Layout bycols[MAX_GROUPS + 1];
+    for (int n = 0; n <= MAX_GROUPS; n++) bycols[n].score = INT32_MIN;
+    for (int mask = 0; mask < (1 << (k - 1)); mask++) {
+        {
             Layout L;
             L.ncol = 0;
             L.start[L.ncol++] = 0;
@@ -469,8 +483,22 @@ static void layout(lv_obj_t *scr, int top) {
             for (int combo = 0; combo < combos; combo++) {
                 int t = combo;
                 for (int j = 0; j < L.ncol; j++) { L.cc[j] = t % 4 + 1; t /= 4; }
-                if (evaluate(gb, k, L, top) && L.score > best.score) best = L;
+                if (evaluate(gb, k, L, top) && L.score > bycols[L.ncol].score) bycols[L.ncol] = L;
             }
+        }
+    }
+    // Fewer columns win if their buttons are nearly as big (90 %): it keeps related
+    // groups together, as in the original layout (nav above domestic).
+    int top_small = INT32_MIN, top_n = 1;
+    for (int n = 1; n <= k; n++) {
+        if (bycols[n].score == INT32_MIN) continue;
+        if (bycols[n].smallest > top_small) top_small = bycols[n].smallest;
+        if (bycols[n].score > bycols[top_n].score || bycols[top_n].score == INT32_MIN) top_n = n;
+    }
+    Layout best = bycols[top_n];   // nothing fits well: the best there is
+    if (top_small > 0) {
+        for (int n = 1; n <= k; n++) {
+            if (bycols[n].score != INT32_MIN && bycols[n].smallest * 100 >= top_small * 90) { best = bycols[n]; break; }
         }
     }
 
