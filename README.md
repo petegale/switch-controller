@@ -4,9 +4,28 @@ Touchscreen switch panel for two Waveshare boards:
 - **ESP32-S3-Touch-LCD-5B**: 1024 x 600 (default)
 - **ESP32-S3-Touch-LCD-4.3B**: 800 x 480
 
-It controls NMEA 2000 switch units (see the switch unit repo), such as the Waveshare 8-relay boards.
+It controls NMEA 2000 switch units, such as the [Waveshare 8-relay switch unit](https://github.com/petegale/switch-bank-waveshare).
 Tap to toggle. Each tap goes out on NMEA 2000 (CAN on GPIO15/16) as PGN 127502 to the switch unit whose ID matches the circuit's unit.
 The switches then follow what the units report in PGN 127501, so they show the real state.
+
+## Download and flash
+Firmware, ready to flash. Pick the file for your screen:
+- [switch-panel-4.3b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-4.3b.bin) for the ESP32-S3-Touch-LCD-4.3B
+- [switch-panel-5b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-5b.bin) for the ESP32-S3-Touch-LCD-5B
+
+All versions are on the [releases page](https://github.com/petegale/switch-controller/releases).
+Each switch unit needs its own firmware too: see the [switch unit](https://github.com/petegale/switch-bank-waveshare#download-and-flash).
+
+No software to install: use Chrome or Edge on a computer.
+1. Download the file for your board (above).
+2. Plug the board into the computer with a USB-C cable.
+3. Open the [ESP flasher](https://espressif.github.io/esptool-js/), click **Connect** and pick the board's port. It's usually called "USB JTAG/serial debug unit".
+4. Set **Flash Address** to `0x0`, choose the downloaded file and click **Program**. It takes a minute or two.
+5. When it finishes, press the board's RESET button, or unplug it and plug it back in.
+
+If Connect doesn't find the board, hold BOOT, press and release RESET, let go of BOOT and try again.
+
+Flashing keeps the circuit layout. It resets brightness, night mode and the Wi-Fi password (a new one is shown on the setup screen).
 
 ## What a switch shows
 | Switch | Meaning | Tap |
@@ -63,7 +82,7 @@ Each circuit can have:
 
 Rules act on what the switch units report, so they work however a circuit was switched: from this screen, a chart plotter or a unit's console. They run on this screen, so they stop if it's off or fails. Switching itself still works without it. Anything safety-critical belongs in the switch unit firmware instead.
 
-## Build and flash
+## Build from source
 Open the folder in VS Code with the pioarduino extension.
 Pick the environment for your screen in the PlatformIO toolbar, then Build and Upload:
 - `lcd_5b` for the 5" (1024 x 600). This is the default.
