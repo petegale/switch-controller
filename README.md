@@ -16,6 +16,9 @@ The switches then follow what the units report in PGN 127501, so they show the r
 | Red, with ⚠ FAULT | switched on, but the output isn't live: fuse blown, no supply or relay failed | switches off |
 | Greyed out, NO SIGNAL | its switch unit hasn't been heard for 10 seconds | does nothing |
 
+For the first 10 seconds after start-up, switches show Off while the units are heard for the first time.
+After a tap, the switch shows the new state for 1.5 seconds while the unit catches up.
+
 ## Settings
 The gear icon in the header opens settings: brightness, night mode and **Set up circuits**.
 Brightness and night mode are saved across restarts.
@@ -35,15 +38,19 @@ The setup page has:
 - **Groups:** up to 4, named and in order. A group with no circuits isn't shown.
 - **Switch units:** every unit heard on the bus, with its channels. For each channel:
   - **Now:** its state, live.
-  - **Sensed:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault. This is saved on the switch unit itself and changes at once.
+  - **Sensed:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault. This is saved on the switch unit itself and changes at once. It needs the switch unit firmware with saved sensing (PGN 61184); with older firmware the box stays greyed out.
   - **Name:** a channel with a name is shown on the screen; leave it empty to hide the channel.
   - **Group** and **Bulb** (a lightbulb on the switch).
   - **Rules** for the channel, below.
 - **Order on screen:** the order of the switches within each group.
 - **Backup:** download the layout as a file, or load one. Useful when replacing a screen.
 
-The screen lays the groups out by itself: it tries every arrangement and picks the one with the biggest buttons that still fit every name.
-Groups whose circuits all have a bulb get tiles with the bulb above the name, if there's room.
+The screen lays the groups out by itself:
+- Groups go into up to 4 columns, in their order, with one or more groups stacked in a column. Each group's switches fill a grid inside its column.
+- Every arrangement is tried. The one with the fewest columns wins, as long as its smallest button is within 10% of the biggest possible.
+- Each column gets the width its names need. Spare width goes to columns of bulb groups, so their tiles are bigger.
+- Groups whose circuits all have a bulb get tiles with the bulb above the name, if there's room.
+- With too many circuits for every name to fit, it keeps the buttons big enough to tap and shortens long names with "...".
 
 The layout is saved in the screen's flash (`/panel.json`). Until one is saved, the screen uses the defaults in `src/circuits.h`.
 
@@ -83,4 +90,5 @@ The fonts only have plain letters, numbers and punctuation (and the lightbulb), 
 
 ## Not tested yet
 - The setup page has been tested in a browser against a stand-in for the screen, not on the screen itself.
+- Setting sensing from the setup page hasn't been tried with a real switch unit. The relay board needs reflashing with the current switch unit firmware first.
 - Wi-Fi on these screens can disturb the display; it has a bounce buffer for this, but check for flicker while the setup panel is open.
