@@ -143,28 +143,64 @@ void config_to_json(const PanelCfg &c, JsonObject obj) {
     }
 }
 
-void config_load() {
-    set_defaults(cfg);
-    if (!LittleFS.begin(true)) { Serial.println("Flash file system not available: using the default layout"); return; }
-    File f = LittleFS.open(CONFIG_FILE, "r");
-    if (!f) { Serial.println("No saved layout: using the default"); return; }
+bool cfg_lost = false;
+
+static const char *CONFIG_BAK = "/panel.bak";
+static const char *CONFIG_TMP = "/panel.tmp";
+
+static bool load_file(const char *path) {
+    File f = LittleFS.open(path, "r");
+    if (!f) return false;
     String json = f.readString();
     f.close();
     char err[96];
     if (!config_from_json(json.c_str(), json.length(), cfg, err, sizeof(err))) {
-        Serial.printf("Saved layout not usable (%s): using the default\n", err);
-        set_defaults(cfg);
-        return;
+        Serial.printf("%s not usable (%s)\n", path, err);
+        return false;
     }
-    Serial.printf("Layout loaded: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+    return true;
 }
 
+void config_load() {
+    set_defaults(cfg);
+    // Don't format at the first sign of trouble: that would wipe a layout that might
+    // still be read. Format only if it can't be mounted at all, so saving works again.
+    if (!LittleFS.begin(false)) {
+        Serial.println("Flash file system damaged: formatting, using the default layout");
+        cfg_lost = true;
+        LittleFS.begin(true);
+        return;
+    }
+    bool any = LittleFS.exists(CONFIG_FILE) || LittleFS.exists(CONFIG_BAK);
+    if (!any) { Serial.println("No saved layout: using the default"); return; }
+    if (load_file(CONFIG_FILE)) {
+        Serial.printf("Layout loaded: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+        return;
+    }
+    if (load_file(CONFIG_BAK)) {
+        Serial.printf("Layout loaded from the backup: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+        return;
+    }
+    Serial.println("Saved layout lost: using the default");
+    set_defaults(cfg);
+    cfg_lost = true;
+}
+
+// Write to a temporary file, then swap it in, keeping the previous layout as a backup,
+// so a power cut while saving can't leave no usable layout.
 bool config_save() {
     JsonDocument doc;
     config_to_json(cfg, doc.to<JsonObject>());
-    File f = LittleFS.open(CONFIG_FILE, "w");
+    File f = LittleFS.open(CONFIG_TMP, "w");
     if (!f) return false;
     bool ok = serializeJson(doc, f) > 0;
     f.close();
-    return ok;
+    if (!ok) return false;
+    if (LittleFS.exists(CONFIG_FILE)) {
+        LittleFS.remove(CONFIG_BAK);
+        LittleFS.rename(CONFIG_FILE, CONFIG_BAK);
+    }
+    if (!LittleFS.rename(CONFIG_TMP, CONFIG_FILE)) return false;
+    cfg_lost = false;
+    return true;
 }

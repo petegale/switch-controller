@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_task_wdt.h>
 #include <lvgl.h>
 #include <N2kMessages.h>
 #include <ArduinoJson.h>
@@ -57,6 +58,8 @@ struct Unit {
     bool jumper;
     uint32_t lastAsk;
     uint32_t onSince[MAX_CH];    // when each channel came on, for timers (0 = off)
+    struct Src { uint8_t addr; uint32_t first, last; } src[2];   // the last two addresses heard from
+    uint32_t dupUntil;           // two devices are using this ID: don't trust its reports till then
 };
 static Unit units[MAX_UNITS];
 
@@ -78,6 +81,29 @@ static bool unit_live(const Unit *u) {
     return u && u->lastSeen && millis() - u->lastSeen < NOSIGNAL_MS;
 }
 
+static bool unit_dup(const Unit *u) {
+    return u && u->dupUntil && (int32_t)(u->dupUntil - millis()) > 0;
+}
+
+// Two devices reporting the same unit ID (two units on the same jumpers, say). A unit
+// that changes address stops sending from the old one; two units keep alternating.
+static bool note_source(Unit *u, uint8_t addr, uint32_t now) {
+    Unit::Src *s = u->src;
+    int k = (s[0].last && s[0].addr == addr) ? 0 : (s[1].last && s[1].addr == addr) ? 1 : -1;
+    if (k < 0) {
+        k = (s[0].last == 0 || (s[1].last && (int32_t)(s[0].last - s[1].last) < 0)) ? 0 : 1;
+        s[k] = { addr, now | 1, now | 1 };
+    } else {
+        s[k].last = now | 1;
+    }
+    const Unit::Src &a = s[k], &b = s[1 - k];
+    if (!b.last || now - b.last > 5000) return false;
+    // Whichever started first was heard again after the other started: both are sending
+    const Unit::Src &older = (int32_t)(a.first - b.first) < 0 ? a : b;
+    const Unit::Src &newer = &older == &a ? b : a;
+    return (int32_t)(older.last - newer.first) > 0;
+}
+
 static int highest_channel(uint32_t mask) { return mask ? 32 - __builtin_clz(mask) : 0; }
 
 // ---------- circuits on the screen ----------
@@ -88,24 +114,43 @@ static CircuitState circuit_state(int i) {
     const CircuitCfg &c = cfg.c[i];
     const Unit *u = unit_get(c.unit, false);
     uint32_t bit = 1u << (c.ch - 1);
+    static bool started = false;   // a flag, not millis() < NOSIGNAL_MS, which comes round again after 49 days
+    if (!started && millis() >= NOSIGNAL_MS) started = true;
+    if (unit_dup(u)) return CS_DUPLICATE;
     if (!unit_live(u) || !(u->avail & bit)) {
         // Just started: give the units a moment before calling them missing
-        return millis() < NOSIGNAL_MS ? CS_OFF : CS_NOSIGNAL;
+        return started ? CS_NOSIGNAL : CS_OFF;
     }
     if (u->fault & bit) return CS_FAULT;
     return (u->on & bit) ? CS_ON : CS_OFF;
 }
 
+// A circuit that faulted keeps its FAULT tag after it's switched off, until it next
+// comes on with its output live.
+static bool faultLatched[MAX_CIRCUITS];
+
+static CircuitState shown_state(int i) {
+    CircuitState s = circuit_state(i);
+    if (s == CS_FAULT) faultLatched[i] = true;
+    if (s == CS_ON) faultLatched[i] = false;
+    return (s == CS_OFF && faultLatched[i]) ? CS_OFF_FAULT : s;
+}
+
 static void refresh_states() {
     uint32_t now = millis();
     for (int i = 0; i < cfg.n; i++) {
+        CircuitState s = shown_state(i);
         if (tappedAt[i] && now - tappedAt[i] < TAP_HOLD_MS) continue;
         tappedAt[i] = 0;
-        ui_set_state(i, circuit_state(i));
+        ui_set_state(i, s);
     }
 }
 
 static bool send_switch(uint8_t unit, uint8_t ch, bool on) {
+    if (unit_dup(unit_get(unit, false))) {
+        Serial.printf("Unit %u: two devices have this ID, not switching ch %u\n", unit, ch);
+        return false;
+    }
     tN2kBinaryStatus cmd;
     N2kResetBinaryStatus(cmd);   // every channel "unavailable" = leave alone
     N2kSetStatusBinaryOnStatus(cmd, on ? N2kOnOff_On : N2kOnOff_Off, ch);
@@ -114,21 +159,68 @@ static bool send_switch(uint8_t unit, uint8_t ch, bool on) {
     return NMEA2000.SendMsg(msg);
 }
 
+static void cancel_pending(uint8_t unit, uint8_t ch);
+
 void on_switch(int circuit, bool on) {
     const CircuitCfg &c = cfg.c[circuit];
+    cancel_pending(c.unit, c.ch);   // a tap overrides a rule still being retried
     bool sent = send_switch(c.unit, c.ch, on);
     tappedAt[circuit] = millis() | 1;
+    // Show the tap at once (a faulted circuit switched off goes to Off, keeping its tag).
+    // If the command is lost, the next refresh after TAP_HOLD_MS puts it right.
+    ui_set_state(circuit, on ? CS_ON : (faultLatched[circuit] ? CS_OFF_FAULT : CS_OFF));
     Serial.printf("Unit %u ch %u (%s): %s%s\n", c.unit, c.ch, c.name, on ? "ON" : "OFF",
                   sent ? "" : "  [not sent, CAN down]");
 }
 
 // ---------- rules ----------
 
+// Rule commands are checked against what the unit then reports, and sent again if it
+// hasn't switched: up to 4 tries, 2 s apart. (Taps aren't: the button shows the truth.)
+struct Pending { bool used; uint8_t unit, ch; bool on; uint8_t tries; uint32_t at; };
+static Pending pending[16];
+
+static void cancel_pending(uint8_t unit, uint8_t ch) {
+    for (Pending &p : pending) if (p.used && p.unit == unit && p.ch == ch) p.used = false;
+}
+
+static void want_switch(uint8_t unit, uint8_t ch, bool on) {
+    cancel_pending(unit, ch);
+    for (Pending &p : pending) {
+        if (p.used) continue;
+        p = { true, unit, ch, on, 1, millis() };
+        break;
+    }
+    send_switch(unit, ch, on);
+}
+
+static void check_pending() {
+    uint32_t now = millis();
+    for (Pending &p : pending) {
+        if (!p.used) continue;
+        const Unit *u = unit_get(p.unit, false);
+        uint32_t bit = 1u << (p.ch - 1);
+        if (unit_live(u) && u->known && !unit_dup(u) && (bool)((u->on | u->fault) & bit) == p.on) {
+            p.used = false;   // done
+        } else if (now - p.at >= 2000) {
+            if (p.tries >= 4) {
+                Serial.printf("Rule: unit %u ch %u still not %s after 4 tries, giving up\n", p.unit, p.ch, p.on ? "on" : "off");
+                p.used = false;
+            } else {
+                p.tries++;
+                p.at = now;
+                Serial.printf("Rule: unit %u ch %u not %s yet, sending again\n", p.unit, p.ch, p.on ? "on" : "off");
+                send_switch(p.unit, p.ch, p.on);
+            }
+        }
+    }
+}
+
 static void rule_switch(const char *why, const char *from, CircuitRef r, bool on) {
     int i = config_find(ref_unit(r), ref_ch(r));
     Serial.printf("Rule (%s %s): unit %u ch %u%s%s %s\n", from, why, ref_unit(r), ref_ch(r),
                   i >= 0 ? " " : "", i >= 0 ? cfg.c[i].name : "", on ? "ON" : "OFF");
-    send_switch(ref_unit(r), ref_ch(r), on);
+    want_switch(ref_unit(r), ref_ch(r), on);
 }
 
 // A circuit came on or went off (as reported by its unit; Fault counts as on)
@@ -163,7 +255,24 @@ static void on_status(const tN2kMsg &msg) {
     if (!ParseN2kPGN127501(msg, instance, status)) return;
     Unit *u = unit_get(instance, true);
     if (!u) return;
+    uint32_t now = millis();
     if (!u->lastSeen) Serial.printf("Switch unit %u found at N2K address %u\n", instance, msg.Source);
+    else if (!unit_live(u)) {
+        Serial.printf("Switch unit %u back\n", instance);
+        u->settingsKnown = false;   // it may have restarted or been changed: ask again
+    }
+    if (note_source(u, msg.Source, now)) {
+        if (!unit_dup(u)) Serial.printf("Switch unit %u: two devices are using this ID (addresses %u and %u)\n",
+                                        instance, u->src[0].addr, u->src[1].addr);
+        u->dupUntil = (now + NOSIGNAL_MS) | 1;
+    }
+    if (unit_dup(u)) {
+        // Their reports contradict each other: show Duplicate ID, run no rules
+        u->lastSeen = now;
+        u->known = false;
+        refresh_states();
+        return;
+    }
 
     uint32_t avail = 0, on = 0, fault = 0;
     for (int ch = 1; ch <= MAX_CH; ch++) {
@@ -175,7 +284,6 @@ static void on_status(const tN2kMsg &msg) {
         if (v == N2kOnOff_Error) fault |= bit;
     }
 
-    uint32_t now = millis();
     uint32_t live = on | fault;   // fault = switched on, output dead: counts as on for rules
     if (u->known) {
         uint32_t changed = (live ^ (u->on | u->fault)) & avail & u->avail;
@@ -283,7 +391,8 @@ void units_summary(char *buf, size_t len) {
         uint32_t age = (millis() - u.lastSeen) / 1000;
         n += snprintf(buf + n, len - n, "\nUnit %u: %d channels, ", u.id, highest_channel(u.avail));
         if (n >= (int)len) break;
-        if (unit_live(&u)) n += snprintf(buf + n, len - n, "OK%s", u.jumper ? ", sense-off jumper fitted" : "");
+        if (unit_dup(&u)) n += snprintf(buf + n, len - n, "DUPLICATE ID: two devices (addresses %u and %u)", u.src[0].addr, u.src[1].addr);
+        else if (unit_live(&u)) n += snprintf(buf + n, len - n, "OK%s", u.jumper ? ", sense-off jumper fitted" : "");
         else n += snprintf(buf + n, len - n, "not heard for %lu s", (unsigned long)age);
     }
     if (!found) snprintf(buf, len, "No switch units heard yet. Check the NMEA 2000 cables.");
@@ -308,6 +417,7 @@ void panel_state_json(String &out) {
         if (u.settingsKnown) o["sense"] = u.sense;
         else o["sense"] = nullptr;
         o["jumper"] = u.jumper;
+        o["duplicate"] = unit_dup(&u);
     }
     serializeJson(d, out);
 }
@@ -317,6 +427,7 @@ bool panel_apply_config(const String &json, char *err, size_t errlen) {
     if (!config_save()) { snprintf(err, errlen, "Couldn't save to the screen's memory"); return false; }
     Serial.printf("Layout saved: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
     memset(tappedAt, 0, sizeof(tappedAt));
+    memset(faultLatched, 0, sizeof(faultLatched));
     ui_rebuild();
     refresh_states();
     return true;
@@ -327,7 +438,9 @@ bool panel_set_sensing(int unit, int mask, char *err, size_t errlen) {
     if (!unit_live(u)) { snprintf(err, errlen, "Switch unit %d isn't on the bus", unit); return false; }
     if (mask < 0 || mask > 255) { snprintf(err, errlen, "Bad sensing value"); return false; }
     send_settings_msg(u->addr, SET_SENSING, u->id, mask);
-    u->sense = mask;   // the unit's report will confirm it
+    // Not shown as changed until the unit reports it back; ask again if that's lost
+    u->settingsKnown = false;
+    u->lastAsk = millis();
     Serial.printf("Sensing for unit %d set to %02X\n", unit, mask);
     return true;
 }
@@ -340,6 +453,14 @@ void on_settings_changed(int brightness, bool night) {
     Serial.printf("Settings saved: brightness %d%%, night mode %s\n", brightness, night ? "on" : "off");
 }
 
+// Restart if loop() stops running for 15 s. Crashes already restart; this catches hangs,
+// which would otherwise freeze the screen showing old states that look normal.
+static void start_watchdog() {
+    esp_task_wdt_config_t wdt = { .timeout_ms = 15000, .idle_core_mask = 1 << 0, .trigger_panic = true };
+    esp_task_wdt_reconfigure(&wdt);
+    enableLoopWDT();
+}
+
 void setup() {
     Serial.begin(115200);
     prefs.begin("panel", false);
@@ -349,10 +470,12 @@ void setup() {
     web_init(prefs);
     n2k_begin();
     Serial.println("Switch panel ready");
+    start_watchdog();
 }
 
 void loop() {
-    NMEA2000.ParseMessages();
+    // Each call reads at most 20 frames; drawing can take a while, so catch up
+    for (int k = 0; k < 4; k++) NMEA2000.ParseMessages();
     NMEA2000.checkBus();
     if (NMEA2000.ReadResetAddressChanged()) {
         prefs.putUChar("addr", NMEA2000.GetN2kSource());
@@ -364,6 +487,7 @@ void loop() {
         lastTick = millis();
         refresh_states();   // catches units going quiet
         check_timers();
+        check_pending();
         ask_settings();
     }
 

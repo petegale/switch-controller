@@ -9,3 +9,7 @@ void board_init();
 // Turns the backlight off after timeout_ms with no touch. The next touch only wakes
 // the screen, so a switch can't be pressed by accident in the dark. Call from loop().
 void board_check_sleep(uint32_t timeout_ms);
+
+// Wake the screen without a touch (a circuit went into fault or a unit was lost),
+// and restart the sleep countdown so it stays lit for a full period.
+void board_wake();

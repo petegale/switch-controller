@@ -6,7 +6,9 @@ enum CircuitState {
     CS_OFF,
     CS_ON,
     CS_FAULT,       // switched on but the output isn't live: red, still tappable
+    CS_OFF_FAULT,   // switched off after a fault: off, with the FAULT tag until it next comes on fine
     CS_NOSIGNAL,    // switch unit not heard: greyed out, can't be tapped
+    CS_DUPLICATE,   // two devices report this unit's ID: greyed out, can't be tapped
 };
 
 // Build the switch panel from the layout in cfg, with saved settings

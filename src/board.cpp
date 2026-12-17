@@ -90,6 +90,14 @@ static void set_backlight(bool on) {
     ch422g_write(CH422G_OUT, (on ? EXIO_BL : 0) | EXIO_LCD_RST | (1 << 5) | EXIO_TP_RST);
 }
 
+void board_wake() {
+    lv_display_trigger_activity(NULL);   // restarts the sleep countdown
+    if (!asleep) return;
+    asleep = false;
+    set_backlight(true);
+    Serial.println("Screen awake (alert)");
+}
+
 void board_check_sleep(uint32_t timeout_ms) {
     if (!asleep && lv_display_get_inactive_time(NULL) > timeout_ms) {
         asleep = true;
@@ -122,7 +130,10 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
     static int16_t lx = 0, ly = 0;
 
     uint8_t status;
-    if (gt911_read_reg(0x814E, &status, 1) && (status & 0x80)) {
+    bool ok = gt911_read_reg(0x814E, &status, 1);
+    if (!ok) {
+        pressed = false;   // a failed read could hide the finger lifting: don't leave it pressed
+    } else if (status & 0x80) {
         uint8_t points = status & 0x0F;
         if (points > 0) {
             uint8_t p[4];

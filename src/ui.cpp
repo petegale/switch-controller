@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "panel_config.h"
+#include "board.h"
 #include <lvgl.h>
 #include <string.h>
 #include <ctype.h>
@@ -55,7 +56,7 @@ static const Palette DAY = {
     0x000000,   // text on an on switch
     0x6F7C8A,   // group headings
     0x2FB24C,   // slider and toggle
-    0xC0392B,   // switch in fault
+    0xA93226,   // switch in fault
     0xFFFFFF,   // text on a fault
     0xFF6B5A,   // fault outline
 };
@@ -116,7 +117,7 @@ static lv_timer_t *setup_timer = nullptr;
 static lv_obj_t *confirm = nullptr;    // "Turn X on?" dialog, when open
 
 // Shared styles, so night mode can recolour everything at once
-static lv_style_t st_screen, st_bar, st_btn, st_btn_on, st_btn_fault, st_btn_nosig, st_label, st_card,
+static lv_style_t st_screen, st_bar, st_btn, st_btn_on, st_btn_fault, st_btn_offfault, st_tag_fault, st_btn_nosig, st_label, st_card,
                   st_slider_main, st_slider_ind, st_knob;
 
 // ---------- palette ----------
@@ -133,6 +134,8 @@ static void apply_palette() {
     lv_style_set_bg_color(&st_btn_fault, lv_color_hex(p.fault));
     lv_style_set_text_color(&st_btn_fault, lv_color_hex(p.fault_text));
     lv_style_set_border_color(&st_btn_fault, lv_color_hex(p.fault_border));
+    lv_style_set_border_color(&st_btn_offfault, lv_color_hex(p.fault_border));
+    lv_style_set_text_color(&st_tag_fault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_label, lv_color_hex(p.label));
     lv_style_set_bg_color(&st_card, lv_color_hex(p.bar));
     lv_style_set_border_color(&st_card, lv_color_hex(p.off));
@@ -166,6 +169,10 @@ static void init_styles() {
 
     lv_style_init(&st_btn_fault);
     lv_style_set_border_width(&st_btn_fault, px(3));
+
+    lv_style_init(&st_btn_offfault);   // off, but faulted last time it was on: red outline
+    lv_style_set_border_width(&st_btn_offfault, px(3));
+    lv_style_init(&st_tag_fault);      // FAULT tag on an off switch: red text
 
     lv_style_init(&st_btn_nosig);   // greyed out
     lv_style_set_bg_opa(&st_btn_nosig, LV_OPA_40);
@@ -296,6 +303,7 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
     lv_obj_add_style(btn, &st_btn, 0);
     lv_obj_add_style(btn, &st_btn_on, LV_STATE_CHECKED);
     lv_obj_add_style(btn, &st_btn_fault, LV_STATE_USER_1);
+    lv_obj_add_style(btn, &st_btn_offfault, LV_STATE_USER_2);
     lv_obj_add_style(btn, &st_btn_nosig, LV_STATE_DISABLED);
     lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
     lv_obj_set_pos(btn, x, y);
@@ -324,12 +332,22 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
     lv_obj_set_width(lbl, w - px(12));
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
 
-    // FAULT / NO SIGNAL tag in the top corner, hidden until needed
+    // FAULT / NO SIGNAL tag, hidden until needed. Under the name if the button is tall
+    // enough for another line, otherwise small in the top corner.
     lv_obj_t *tag = lv_label_create(btn);
-    lv_obj_add_flag(tag, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_style_text_font(tag, F->small, 0);
-    lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -px(4), px(2));
+    const lv_font_t *tag_font = F->heading;
+    int need = 2 * px(4) + lv_font_get_line_height(font) + px(4) + lv_font_get_line_height(tag_font);
+    if (icon_above && c.bulb) need += lv_font_get_line_height(F->icon) + px(6);
+    if (h >= need) {
+        lv_obj_set_style_text_font(tag, tag_font, 0);
+        lv_obj_set_style_margin_top(tag, px(4), 0);
+    } else {
+        lv_obj_add_flag(tag, LV_OBJ_FLAG_FLOATING);
+        lv_obj_set_style_text_font(tag, F->small, 0);
+        lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -px(4), px(2));
+    }
     lv_obj_add_flag(tag, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_add_event_cb(btn, switch_event, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)idx);
     btns[idx] = btn;
@@ -718,6 +736,15 @@ static void build() {
     lv_obj_set_style_text_letter_space(title, px(4), 0);
     lv_obj_align(title, LV_ALIGN_LEFT_MID, M + px(2), 0);
 
+    if (cfg_lost) {
+        // The names below are the factory defaults, which may not match the wiring
+        lv_obj_t *warn = lv_label_create(bar);
+        lv_label_set_text(warn, LV_SYMBOL_WARNING " SAVED LAYOUT LOST: DEFAULTS SHOWN");
+        lv_obj_set_style_text_font(warn, F->small, 0);
+        lv_obj_set_style_text_color(warn, lv_color_hex(0xFF6B5A), 0);
+        lv_obj_align_to(warn, title, LV_ALIGN_OUT_RIGHT_MID, px(16), 0);
+    }
+
     lv_obj_t *gear = lv_button_create(bar);
     lv_obj_remove_style_all(gear);
     lv_obj_set_size(gear, px(64), BAR_H);
@@ -770,18 +797,29 @@ void ui_rebuild() {
 void ui_set_state(int circuit, CircuitState s) {
     if (circuit < 0 || circuit >= cfg.n) return;
     lv_obj_t *btn = btns[circuit];
-    if (!btn || st[circuit] == s) return;
+    // A tap flips the button at once, before the unit reports back, so compare the button
+    // as drawn too: if the command was lost, the next refresh puts the button back.
+    bool want_checked = (s == CS_ON || s == CS_FAULT);
+    if (!btn || (st[circuit] == s && lv_obj_has_state(btn, LV_STATE_CHECKED) == want_checked)) return;
+    bool alert = (s == CS_FAULT || s == CS_OFF_FAULT || s == CS_NOSIGNAL || s == CS_DUPLICATE);
+    bool wake = (s == CS_FAULT || s == CS_NOSIGNAL || s == CS_DUPLICATE);
+    if (wake && st[circuit] != s) board_wake();   // a new problem: light the screen so it's seen
     st[circuit] = s;
-    if (s == CS_ON || s == CS_FAULT) lv_obj_add_state(btn, LV_STATE_CHECKED);
-    else                             lv_obj_remove_state(btn, LV_STATE_CHECKED);
+    if (want_checked) lv_obj_add_state(btn, LV_STATE_CHECKED);
+    else              lv_obj_remove_state(btn, LV_STATE_CHECKED);
     if (s == CS_FAULT) lv_obj_add_state(btn, LV_STATE_USER_1);
     else               lv_obj_remove_state(btn, LV_STATE_USER_1);
-    if (s == CS_NOSIGNAL) lv_obj_add_state(btn, LV_STATE_DISABLED);
-    else                  lv_obj_remove_state(btn, LV_STATE_DISABLED);
+    if (s == CS_OFF_FAULT) lv_obj_add_state(btn, LV_STATE_USER_2);
+    else                   lv_obj_remove_state(btn, LV_STATE_USER_2);
+    if (s == CS_NOSIGNAL || s == CS_DUPLICATE) lv_obj_add_state(btn, LV_STATE_DISABLED);
+    else                                       lv_obj_remove_state(btn, LV_STATE_DISABLED);
 
     lv_obj_t *tag = tags[circuit];
-    if (s == CS_FAULT)         lv_label_set_text(tag, LV_SYMBOL_WARNING " FAULT");
-    else if (s == CS_NOSIGNAL) lv_label_set_text(tag, "NO SIGNAL");
-    if (s == CS_FAULT || s == CS_NOSIGNAL) lv_obj_remove_flag(tag, LV_OBJ_FLAG_HIDDEN);
-    else                                   lv_obj_add_flag(tag, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_style(tag, &st_tag_fault, 0);
+    if (s == CS_OFF_FAULT) lv_obj_add_style(tag, &st_tag_fault, 0);
+    if (s == CS_FAULT || s == CS_OFF_FAULT) lv_label_set_text(tag, LV_SYMBOL_WARNING " FAULT");
+    else if (s == CS_NOSIGNAL)  lv_label_set_text(tag, "NO SIGNAL");
+    else if (s == CS_DUPLICATE) lv_label_set_text(tag, "DUPLICATE ID");
+    if (alert) lv_obj_remove_flag(tag, LV_OBJ_FLAG_HIDDEN);
+    else       lv_obj_add_flag(tag, LV_OBJ_FLAG_HIDDEN);
 }

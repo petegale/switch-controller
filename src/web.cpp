@@ -51,7 +51,7 @@ void web_init(Preferences &prefs) {
         server.send(200, "text/html; charset=utf-8", WEB_PAGE);
     });
     server.on("/api/state", HTTP_GET, [] {
-        touch();
+        // Not counted as use: an open page polls this, and would keep Wi-Fi on for ever
         String out;
         panel_state_json(out);
         server.sendHeader("Cache-Control", "no-store");
