@@ -363,7 +363,7 @@ static void n2k_begin() {
 
     NMEA2000.SetN2kCANSendFrameBufSize(150);
     NMEA2000.SetN2kCANReceiveFrameBufSize(150);
-    NMEA2000.SetProductInformation(serial, 1002, "Switch Panel", "0.2.0", "ESP32-S3-Touch-LCD", 1);
+    NMEA2000.SetProductInformation(serial, 1002, "Switch Panel", "0.3.0", "ESP32-S3-Touch-LCD", 1);
     // Class 120 Display, function 130 Display; 2046 = no registered manufacturer
     NMEA2000.SetDeviceInformation(unique, 130, 120, 2046);
     NMEA2000.SetMode(tNMEA2000::N2km_ListenAndNode, prefs.getUChar("addr", 30));

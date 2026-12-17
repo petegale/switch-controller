@@ -9,7 +9,7 @@ Tap to toggle. Each tap goes out on NMEA 2000 (CAN on GPIO15/16) as PGN 127502 t
 The switches then follow what the units report in PGN 127501, so they show the real state.
 
 ## Download and flash
-Firmware, ready to flash (version 0.2.0). Pick the file for your screen:
+Firmware, ready to flash (version 0.3.0). Pick the file for your screen:
 - [switch-panel-4.3b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-4.3b.bin) for the ESP32-S3-Touch-LCD-4.3B
 - [switch-panel-5b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-5b.bin) for the ESP32-S3-Touch-LCD-5B
 
