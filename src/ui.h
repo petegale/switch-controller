@@ -9,6 +9,7 @@ enum CircuitState {
     CS_OFF_FAULT,   // switched off after a fault: off, with the FAULT tag until it next comes on fine
     CS_NOSIGNAL,    // switch unit not heard: greyed out, can't be tapped
     CS_DUPLICATE,   // two devices report this unit's ID: greyed out, can't be tapped
+    CS_BYPASS,      // switched off but the output is live (bypass fuse, stuck relay): on, BYPASS tag
 };
 
 // Build the switch panel from the layout in cfg, with saved settings
@@ -21,6 +22,22 @@ void ui_rebuild();
 
 // Show a circuit's state (index into cfg.c).
 void ui_set_state(int circuit, CircuitState st);
+
+// A warning in the header bar (a unit with no signal, a lost layout); "" for none.
+// While one shows, it takes the place of the battery reading.
+void ui_set_alert(const char *text);
+
+// Battery reading in the header bar, such as "14.4V +2.1A"; "" for none.
+void ui_set_battery(const char *text);
+
+// "TEST DATA" in the header bar while made-up readings show.
+void ui_set_test_data(bool on);
+
+// Show a page: 0 switches, 1 battery, 2 tanks.
+void ui_go_page(int page);
+
+// Call twice a second (live values on the pages, return to the switches when idle).
+void ui_tick();
 
 // Open the settings panel (normally opened with the gear icon).
 void ui_open_settings();
@@ -45,4 +62,8 @@ void on_setup_close();
 const char *setup_ssid();
 const char *setup_password();
 const char *setup_url();
+const char *setup_home_wifi();   // your Wi-Fi's name if the page is served on it, else nullptr
 void units_summary(char *buf, size_t len);
+
+// The text for a circuit's detail card (press and hold a switch).
+void circuit_detail(int circuit, char *buf, size_t len);

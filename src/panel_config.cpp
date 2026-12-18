@@ -1,4 +1,5 @@
 #include "panel_config.h"
+#include "net.h"
 #include "circuits.h"
 #include <LittleFS.h>
 
@@ -155,7 +156,7 @@ static bool load_file(const char *path) {
     f.close();
     char err[96];
     if (!config_from_json(json.c_str(), json.length(), cfg, err, sizeof(err))) {
-        Serial.printf("%s not usable (%s)\n", path, err);
+        Log.printf("%s not usable (%s)\n", path, err);
         return false;
     }
     return true;
@@ -166,22 +167,22 @@ void config_load() {
     // Don't format at the first sign of trouble: that would wipe a layout that might
     // still be read. Format only if it can't be mounted at all, so saving works again.
     if (!LittleFS.begin(false)) {
-        Serial.println("Flash file system damaged: formatting, using the default layout");
+        Log.println("Flash file system damaged: formatting, using the default layout");
         cfg_lost = true;
         LittleFS.begin(true);
         return;
     }
     bool any = LittleFS.exists(CONFIG_FILE) || LittleFS.exists(CONFIG_BAK);
-    if (!any) { Serial.println("No saved layout: using the default"); return; }
+    if (!any) { Log.println("No saved layout: using the default"); return; }
     if (load_file(CONFIG_FILE)) {
-        Serial.printf("Layout loaded: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+        Log.printf("Layout loaded: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
         return;
     }
     if (load_file(CONFIG_BAK)) {
-        Serial.printf("Layout loaded from the backup: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+        Log.printf("Layout loaded from the backup: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
         return;
     }
-    Serial.println("Saved layout lost: using the default");
+    Log.println("Saved layout lost: using the default");
     set_defaults(cfg);
     cfg_lost = true;
 }

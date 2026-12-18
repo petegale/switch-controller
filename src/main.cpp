@@ -1,15 +1,20 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
+#include <esp_heap_caps.h>
 #include <lvgl.h>
 #include <N2kMessages.h>
 #include <ArduinoJson.h>
 #include "board.h"
+#include "net.h"
 #include "ui.h"
 #include "panel_config.h"
 #include "unit_msg.h"
 #include "web.h"
 #include "n2k_twai.h"
+#include "bmv.h"
+#include "history.h"
+#include "pages.h"
 
 // NMEA 2000: taps go out as PGN 127502 (Switch Bank Control) to the switch unit
 // whose bank instance matches the circuit's unit. The switches show what the
@@ -40,7 +45,7 @@ static tNMEA2000_twai NMEA2000(PIN_CAN_TX, PIN_CAN_RX);
 static Preferences prefs;   // brightness, night mode, N2K address and Wi-Fi password, kept across restarts
 
 static const unsigned long TransmitMessages[] = { 127502L, PGN_SETTINGS, 0 };
-static const unsigned long ReceiveMessages[]  = { 127501L, PGN_SETTINGS, 0 };
+static const unsigned long ReceiveMessages[]  = { 127501L, PGN_SETTINGS, 127505L, 126992L, 0 };
 
 // ---------- switch units heard on the bus ----------
 
@@ -60,6 +65,7 @@ struct Unit {
     uint32_t onSince[MAX_CH];    // when each channel came on, for timers (0 = off)
     struct Src { uint8_t addr; uint32_t first, last; } src[2];   // the last two addresses heard from
     uint32_t dupUntil;           // two devices are using this ID: don't trust its reports till then
+    uint8_t reason[8];           // fault reason per channel (FR_*), from the unit's fault report
 };
 static Unit units[MAX_UNITS];
 
@@ -122,22 +128,38 @@ static CircuitState circuit_state(int i) {
         return started ? CS_NOSIGNAL : CS_OFF;
     }
     if (u->fault & bit) return CS_FAULT;
+    if ((u->on & bit) && c.ch <= 8 && u->reason[c.ch - 1] == FR_BYPASS) return CS_BYPASS;
     return (u->on & bit) ? CS_ON : CS_OFF;
 }
 
 // A circuit that faulted keeps its FAULT tag after it's switched off, until it next
 // comes on with its output live.
 static bool faultLatched[MAX_CIRCUITS];
+static uint8_t faultWhy[MAX_CIRCUITS];    // the last fault's reason, for the detail card
+static uint32_t faultAt[MAX_CIRCUITS];    // when it was first seen
+
+static uint8_t unit_reason(const CircuitCfg &c) {
+    const Unit *u = unit_get(c.unit, false);
+    return (u && c.ch <= 8) ? u->reason[c.ch - 1] : FR_NONE;
+}
 
 static CircuitState shown_state(int i) {
     CircuitState s = circuit_state(i);
-    if (s == CS_FAULT) faultLatched[i] = true;
+    if (s == CS_FAULT) {
+        if (!faultLatched[i]) { faultAt[i] = millis() ? millis() : 1; faultWhy[i] = FR_NONE; }
+        faultLatched[i] = true;
+        uint8_t r = unit_reason(cfg.c[i]);
+        if (r != FR_NONE) faultWhy[i] = r;
+    }
     if (s == CS_ON) faultLatched[i] = false;
     return (s == CS_OFF && faultLatched[i]) ? CS_OFF_FAULT : s;
 }
 
+static void update_alert();
+
 static void refresh_states() {
     uint32_t now = millis();
+    update_alert();
     for (int i = 0; i < cfg.n; i++) {
         CircuitState s = shown_state(i);
         if (tappedAt[i] && now - tappedAt[i] < TAP_HOLD_MS) continue;
@@ -148,7 +170,7 @@ static void refresh_states() {
 
 static bool send_switch(uint8_t unit, uint8_t ch, bool on) {
     if (unit_dup(unit_get(unit, false))) {
-        Serial.printf("Unit %u: two devices have this ID, not switching ch %u\n", unit, ch);
+        Log.printf("Unit %u: two devices have this ID, not switching ch %u\n", unit, ch);
         return false;
     }
     tN2kBinaryStatus cmd;
@@ -165,11 +187,11 @@ void on_switch(int circuit, bool on) {
     const CircuitCfg &c = cfg.c[circuit];
     cancel_pending(c.unit, c.ch);   // a tap overrides a rule still being retried
     bool sent = send_switch(c.unit, c.ch, on);
-    tappedAt[circuit] = millis() | 1;
+    tappedAt[circuit] = millis() ? millis() : 1;
     // Show the tap at once (a faulted circuit switched off goes to Off, keeping its tag).
     // If the command is lost, the next refresh after TAP_HOLD_MS puts it right.
     ui_set_state(circuit, on ? CS_ON : (faultLatched[circuit] ? CS_OFF_FAULT : CS_OFF));
-    Serial.printf("Unit %u ch %u (%s): %s%s\n", c.unit, c.ch, c.name, on ? "ON" : "OFF",
+    Log.printf("Unit %u ch %u (%s): %s%s\n", c.unit, c.ch, c.name, on ? "ON" : "OFF",
                   sent ? "" : "  [not sent, CAN down]");
 }
 
@@ -204,12 +226,12 @@ static void check_pending() {
             p.used = false;   // done
         } else if (now - p.at >= 2000) {
             if (p.tries >= 4) {
-                Serial.printf("Rule: unit %u ch %u still not %s after 4 tries, giving up\n", p.unit, p.ch, p.on ? "on" : "off");
+                Log.printf("Rule: unit %u ch %u still not %s after 4 tries, giving up\n", p.unit, p.ch, p.on ? "on" : "off");
                 p.used = false;
             } else {
                 p.tries++;
                 p.at = now;
-                Serial.printf("Rule: unit %u ch %u not %s yet, sending again\n", p.unit, p.ch, p.on ? "on" : "off");
+                Log.printf("Rule: unit %u ch %u not %s yet, sending again\n", p.unit, p.ch, p.on ? "on" : "off");
                 send_switch(p.unit, p.ch, p.on);
             }
         }
@@ -218,7 +240,7 @@ static void check_pending() {
 
 static void rule_switch(const char *why, const char *from, CircuitRef r, bool on) {
     int i = config_find(ref_unit(r), ref_ch(r));
-    Serial.printf("Rule (%s %s): unit %u ch %u%s%s %s\n", from, why, ref_unit(r), ref_ch(r),
+    Log.printf("Rule (%s %s): unit %u ch %u%s%s %s\n", from, why, ref_unit(r), ref_ch(r),
                   i >= 0 ? " " : "", i >= 0 ? cfg.c[i].name : "", on ? "ON" : "OFF");
     want_switch(ref_unit(r), ref_ch(r), on);
 }
@@ -240,7 +262,7 @@ static void check_timers() {
         uint32_t &since = u->onSince[c.ch - 1];
         uint32_t limit = c.timer_min * 60000UL;
         if (since && now - since >= limit) {
-            Serial.printf("Timer: %s on for %u min, switching off\n", c.name, c.timer_min);
+            Log.printf("Timer: %s on for %u min, switching off\n", c.name, c.timer_min);
             send_switch(c.unit, c.ch, false);
             since = (now - limit + TIMER_RETRY_MS) | 1;   // try again later if it's still on
         }
@@ -256,13 +278,13 @@ static void on_status(const tN2kMsg &msg) {
     Unit *u = unit_get(instance, true);
     if (!u) return;
     uint32_t now = millis();
-    if (!u->lastSeen) Serial.printf("Switch unit %u found at N2K address %u\n", instance, msg.Source);
+    if (!u->lastSeen) Log.printf("Switch unit %u found at N2K address %u\n", instance, msg.Source);
     else if (!unit_live(u)) {
-        Serial.printf("Switch unit %u back\n", instance);
+        Log.printf("Switch unit %u back\n", instance);
         u->settingsKnown = false;   // it may have restarted or been changed: ask again
     }
     if (note_source(u, msg.Source, now)) {
-        if (!unit_dup(u)) Serial.printf("Switch unit %u: two devices are using this ID (addresses %u and %u)\n",
+        if (!unit_dup(u)) Log.printf("Switch unit %u: two devices are using this ID (addresses %u and %u)\n",
                                         instance, u->src[0].addr, u->src[1].addr);
         u->dupUntil = (now + NOSIGNAL_MS) | 1;
     }
@@ -291,7 +313,7 @@ static void on_status(const tN2kMsg &msg) {
             uint32_t bit = 1u << (ch - 1);
             if (fault & bit & ~u->fault) {
                 int i = config_find(instance, ch);
-                Serial.printf("Unit %u ch %u%s%s: FAULT reported\n", instance, ch, i >= 0 ? " " : "", i >= 0 ? cfg.c[i].name : "");
+                Log.printf("Unit %u ch %u%s%s: FAULT reported\n", instance, ch, i >= 0 ? " " : "", i >= 0 ? cfg.c[i].name : "");
             }
             if (!(changed & bit)) continue;
             bool nowOn = live & bit;
@@ -330,20 +352,87 @@ static void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint
 static void on_settings(const tN2kMsg &msg) {
     int i = 0;
     if (msg.DataLen < 6 || msg.Get2ByteUInt(i) != SETTINGS_PREFIX) return;
-    if (msg.GetByte(i) != SETTINGS_REPORT) return;
+    uint8_t type = msg.GetByte(i);
+    if (type == FAULT_REPORT) {
+        Unit *u = unit_get(msg.GetByte(i), false);
+        if (!u || unit_dup(u)) return;
+        for (int k = 0; k < 4; k++) {
+            uint8_t b = msg.GetByte(i);
+            u->reason[2 * k] = b & 0x0F;
+            u->reason[2 * k + 1] = b >> 4;
+        }
+        refresh_states();
+        return;
+    }
+    if (type != SETTINGS_REPORT) return;
     uint8_t instance = msg.GetByte(i);
     Unit *u = unit_get(instance, true);
     if (!u) return;
     u->addr = msg.Source;
     u->sense = msg.GetByte(i);
     u->jumper = msg.GetByte(i) & 1;
-    if (!u->settingsKnown) Serial.printf("Switch unit %u: sensing %02X%s\n", instance, u->sense, u->jumper ? ", sense-off jumper fitted" : "");
+    if (!u->settingsKnown) Log.printf("Switch unit %u: sensing %02X%s\n", instance, u->sense, u->jumper ? ", sense-off jumper fitted" : "");
     u->settingsKnown = true;
 }
+
+// ---------- tanks and time (sent by the sensor hub and the chartplotter) ----------
+
+static bool testMode = false;   // made-up battery, tanks and history; the switch stays on across restarts
+
+struct Tank { bool used; uint8_t type, instance; float level, capacity; uint32_t at; };
+static const int MAX_TANKS = 6;
+static const uint32_t TANK_STALE_MS = 60000;
+static Tank tanks[MAX_TANKS];
+
+static void tank_heard(uint8_t type, uint8_t instance, float level, float capacity) {
+    Tank *t = nullptr;
+    for (Tank &k : tanks) if (k.used && k.type == type && k.instance == instance) t = &k;
+    for (Tank &k : tanks) if (!t && (!k.used || millis() - k.at > 10 * TANK_STALE_MS)) t = &k;
+    if (!t) return;
+    *t = { true, type, instance, level, capacity, millis() ? millis() : 1 };
+}
+
+static void on_tank(const tN2kMsg &msg) {
+    if (testMode) return;
+    unsigned char inst; tN2kFluidType type; double level, cap;
+    if (!ParseN2kPGN127505(msg, inst, type, level, cap) || N2kIsNA(level) || type > 6) return;
+    tank_heard(type, inst, level, N2kIsNA(cap) ? 0 : cap);
+}
+
+static void on_time(const tN2kMsg &msg) {
+    unsigned char sid; uint16_t days; double secs; tN2kTimeSource src;
+    if (!ParseN2kPGN126992(msg, sid, days, secs, src) || N2kIsNA(secs) || days == 0xFFFF) return;
+    hist_set_time((uint32_t)days * 86400UL + (uint32_t)secs, "NMEA 2000");
+}
+
+int boat_tanks(TankInfo *out, int max) {
+    static const char *NAMES[] = { "FUEL", "WATER", "GREY", "LIVE WELL", "OIL", "BLACK", "PETROL" };
+    static const uint8_t ORDER[] = { 0, 6, 1, 2, 5, 4, 3 };   // fuel first, then water, then waste
+    int n = 0;
+    for (uint8_t type : ORDER) {
+        int same = 0;
+        for (const Tank &t : tanks) same += t.used && t.type == type && millis() - t.at < TANK_STALE_MS;
+        for (int inst = 0; inst < 256 && n < max; inst++) {
+            for (const Tank &t : tanks) {
+                if (!t.used || t.type != type || t.instance != inst || millis() - t.at >= TANK_STALE_MS) continue;
+                TankInfo &o = out[n++];
+                o.type = t.type; o.instance = t.instance; o.level = t.level; o.capacity_l = t.capacity;
+                o.slot = hist_tank_slot(t.type, t.instance);
+                if (same > 1) snprintf(o.name, sizeof(o.name), "%s %u", NAMES[type], t.instance + 1);
+                else snprintf(o.name, sizeof(o.name), "%s", NAMES[type]);
+            }
+        }
+    }
+    return n;
+}
+
+bool boat_battery_set_up() { return bmv_configured() || testMode; }
 
 static void on_message(const tN2kMsg &msg) {
     if (msg.PGN == 127501L) on_status(msg);
     else if (msg.PGN == PGN_SETTINGS) on_settings(msg);
+    else if (msg.PGN == 127505L) on_tank(msg);
+    else if (msg.PGN == 126992L) on_time(msg);
 }
 
 // Ask units we've heard, but whose settings we don't know, for them
@@ -354,6 +443,158 @@ static void ask_settings() {
         u.lastAsk = now;
         send_settings_msg(u.addr, GET_SETTINGS, u.id, 0xFF);
     }
+}
+
+// ---------- header warning and detail card ----------
+
+// Units used on this screen that have no signal or a duplicate ID, then a lost layout
+static void update_alert() {
+    static bool started = false;
+    if (!started && millis() >= NOSIGNAL_MS) started = true;
+    char dup[48] = "", lost[48] = "";
+    int nd = 0, nl = 0;
+    uint8_t seen[MAX_CIRCUITS]; int ns = 0;
+    for (int i = 0; i < cfg.n; i++) {
+        uint8_t id = cfg.c[i].unit;
+        bool done = false;
+        for (int k = 0; k < ns; k++) done |= seen[k] == id;
+        if (done) continue;
+        seen[ns++] = id;
+        const Unit *u = unit_get(id, false);
+        if (unit_dup(u)) {
+            nd += snprintf(dup + nd, sizeof(dup) - nd, "%s%u", nd ? ", " : "", id);
+        } else if (started && !unit_live(u)) {
+            nl += snprintf(lost + nl, sizeof(lost) - nl, "%s%u", nl ? ", " : "", id);
+        }
+        if (nd >= (int)sizeof(dup) || nl >= (int)sizeof(lost)) break;
+    }
+    BmvData bd;
+    uint32_t bage;
+    uint16_t alarm = bmv_data(bd, bage) ? bd.alarm : 0;
+    static uint16_t lastAlarm = 0;
+    if (alarm && alarm != lastAlarm) board_wake();   // a new battery alarm: light the screen
+    lastAlarm = alarm;
+    char text[96];
+    if (nd)            snprintf(text, sizeof(text), LV_SYMBOL_WARNING " Unit %s: two devices have this ID", dup);
+    else if (nl)       snprintf(text, sizeof(text), LV_SYMBOL_WARNING " No signal from unit %s", lost);
+    else if (alarm)    snprintf(text, sizeof(text), LV_SYMBOL_WARNING " Battery: %s", bmv_alarm_name(alarm));
+    else if (cfg_lost) snprintf(text, sizeof(text), LV_SYMBOL_WARNING " Saved layout lost: defaults shown");
+    else               text[0] = 0;
+    ui_set_alert(text);
+}
+
+static void fmt_age(char *buf, size_t len, uint32_t ms) {
+    uint32_t m = ms / 60000;
+    if (m < 1)            snprintf(buf, len, "under a minute");
+    else if (m < 60)      snprintf(buf, len, "%lu min", (unsigned long)m);
+    else if (m < 48 * 60) snprintf(buf, len, "%lu h %lu min", (unsigned long)(m / 60), (unsigned long)(m % 60));
+    else                  snprintf(buf, len, "%lu days", (unsigned long)(m / 1440));
+}
+
+static const char *ref_name(CircuitRef r, char *buf, size_t len) {
+    int j = config_find(ref_unit(r), ref_ch(r));
+    if (j >= 0) return cfg.c[j].name;
+    snprintf(buf, len, "unit %u ch %u", ref_unit(r), ref_ch(r));
+    return buf;
+}
+
+// What the sensing saw, and what to check, for each fault reason. Each says what was
+// measured, so the card needs no separate line about sensing.
+static const char *const WHY_TEXT[] = {
+    "Output sensing enabled, but no output voltage detected.",
+    "Output sensing enabled: output voltage was detected, then lost while switched on.",
+    "Output sensing enabled, but no output voltage detected.",
+    "Output sensing enabled: output voltage lost on several circuits at the same moment.",
+    "Output sensing enabled: switched off, but output voltage still detected.",
+    "Relay board not responding: relay state unknown.",
+};
+static const char *const CHECK_TEXT[] = {
+    "the circuit's fuse, then its relay.",
+    "the circuit's fuse, then the wiring to the load for a short.",
+    "the circuit's fuse, then the relay and the sense wire.",
+    "the feed to the fuse block: main fuse and isolator.",
+    "for a bypass fuse fitted, a stuck relay or a feed from elsewhere.",
+    "power to the switch unit, then restart it.",
+};
+
+void circuit_detail(int i, char *buf, size_t len) {
+    const CircuitCfg &c = cfg.c[i];
+    const Unit *u = unit_get(c.unit, false);
+    uint32_t bit = 1u << (c.ch - 1);
+    uint32_t now = millis();
+    char age[32];
+    int n = snprintf(buf, len, "Unit %u, channel %u\n", c.unit, c.ch);
+    auto add = [&](const char *fmt, auto... a) { if (n < (int)len) n += snprintf(buf + n, len - n, fmt, a...); };
+
+    // How this channel's output is checked, for On and Off
+    const char *sense_on = "", *sense_off = "";
+    if (u && u->settingsKnown) {
+        if (u->jumper) {
+            sense_on = sense_off = "Output sensing off (jumper fitted): showing the commanded state.";
+        } else if (u->sense & bit) {
+            sense_on = "Output sensing enabled: output voltage detected.";
+            sense_off = "Output sensing enabled: no output voltage detected.";
+        } else {
+            sense_on = sense_off = "Output sensing off: showing the commanded state.";
+        }
+    }
+
+    CircuitState s = shown_state(i);
+    uint8_t why = faultWhy[i] < 6 ? faultWhy[i] : 0;
+    switch (s) {
+        case CS_NOSIGNAL:
+            if (u && u->lastSeen) { fmt_age(age, sizeof(age), now - u->lastSeen); add("No signal from unit %u for %s.\n", c.unit, age); }
+            else add("Unit %u hasn't been heard on the bus.\n", c.unit);
+            add("Check the switch unit's power and its NMEA 2000 cable.\n");
+            break;
+        case CS_DUPLICATE:
+            add("Two devices are reporting unit %u (addresses %u and %u).\n", c.unit, u->src[0].addr, u->src[1].addr);
+            add("Give one of them a different ID.\n");
+            break;
+        case CS_FAULT:
+            fmt_age(age, sizeof(age), now - faultAt[i]);
+            add("FAULT, %s ago.\n%s\nCheck %s\n", age, WHY_TEXT[why], CHECK_TEXT[why]);
+            break;
+        case CS_OFF_FAULT:
+            fmt_age(age, sizeof(age), now - faultAt[i]);
+            add("Off. Faulted when last on, %s ago:\n%s\nCheck %s\n", age, WHY_TEXT[why], CHECK_TEXT[why]);
+            break;
+        case CS_BYPASS:
+            add("BYPASS. %s\nSwitching it off from here won't cut the power.\nCheck %s\n", WHY_TEXT[FR_BYPASS], CHECK_TEXT[FR_BYPASS]);
+            break;
+        case CS_ON:
+            if (u && u->onSince[c.ch - 1]) { fmt_age(age, sizeof(age), now - u->onSince[c.ch - 1]); add("On for %s.\n", age); }
+            else add("On.\n");
+            if (*sense_on) add("%s\n", sense_on);
+            break;
+        default:
+            add("Off.\n");
+            if (*sense_off) add("%s\n", sense_off);
+    }
+
+    if (c.timer_min) {
+        uint32_t since = u ? u->onSince[c.ch - 1] : 0;
+        uint32_t limit = c.timer_min * 60000UL;
+        if (since && (s == CS_ON || s == CS_FAULT) && now - since < limit) {
+            fmt_age(age, sizeof(age), limit - (now - since));
+            add("Switches off in %s.\n", age);
+        } else {
+            add("Switches off after %u min on.\n", c.timer_min);
+        }
+    }
+    char nb[24];
+    if (c.n_off) {
+        add("Turns off: ");
+        for (int j = 0; j < c.n_off; j++) add("%s%s", j ? ", " : "", ref_name(c.off[j], nb, sizeof(nb)));
+        add(".\n");
+    }
+    if (c.n_with) {
+        add("Comes on and off with it: ");
+        for (int j = 0; j < c.n_with; j++) add("%s%s", j ? ", " : "", ref_name(c.with[j], nb, sizeof(nb)));
+        add(".\n");
+    }
+    if (c.confirm) add("Asks before switching.\n");
+    while (n > 0 && n <= (int)len && buf[n - 1] == '\n') buf[--n] = 0;   // no blank line at the end
 }
 
 static void n2k_begin() {
@@ -371,16 +612,23 @@ static void n2k_begin() {
     NMEA2000.ExtendTransmitMessages(TransmitMessages);
     NMEA2000.ExtendReceiveMessages(ReceiveMessages);
     NMEA2000.SetMsgHandler(on_message);
-    if (!NMEA2000.Open()) Serial.println("NMEA 2000 open failed");
+    if (!NMEA2000.Open()) Log.println("NMEA 2000 open failed");
 }
 
 // ---------- the setup panel and page ----------
 
-bool on_setup_open() { return web_start(); }
+static void print_memory(const char *when) {
+    Log.printf("Memory %s: internal %u free (largest %u), PSRAM %u free\n", when,
+                  heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                  heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+bool on_setup_open() { print_memory("before Wi-Fi"); return web_start(); }
 void on_setup_close() { web_stop(); }
 const char *setup_ssid() { return web_ssid(); }
 const char *setup_password() { return web_password(); }
 const char *setup_url() { return web_url(); }
+const char *setup_home_wifi() { return web_on_home() ? net_ssid() : nullptr; }
 
 void units_summary(char *buf, size_t len) {
     int n = snprintf(buf, len, "Switch units heard:");
@@ -419,18 +667,121 @@ void panel_state_json(String &out) {
         o["jumper"] = u.jumper;
         o["duplicate"] = unit_dup(&u);
     }
+    JsonObject b = d["bmv"].to<JsonObject>();
+    b["set"] = bmv_configured();
+    float v, a;
+    uint32_t age;
+    if (bmv_reading(v, a, age)) { b["v"] = v; b["a"] = a; b["age"] = age / 1000.0; }
+    b["show"] = prefs.getUChar("bmvshow", SHOW_V | SHOW_A);
+    JsonObject w = d["wifi"].to<JsonObject>();
+    w["ssid"] = net_ssid();
+    w["connected"] = net_connected();
+    w["ip"] = net_ip();
+    w["host"] = net_host();
+    d["test"] = testMode;
     serializeJson(d, out);
 }
 
 bool panel_apply_config(const String &json, char *err, size_t errlen) {
     if (!config_from_json(json.c_str(), json.length(), cfg, err, errlen)) return false;
     if (!config_save()) { snprintf(err, errlen, "Couldn't save to the screen's memory"); return false; }
-    Serial.printf("Layout saved: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+    Log.printf("Layout saved: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
     memset(tappedAt, 0, sizeof(tappedAt));
     memset(faultLatched, 0, sizeof(faultLatched));
+    memset(faultWhy, 0, sizeof(faultWhy));
     ui_rebuild();
     refresh_states();
     return true;
+}
+
+bool panel_set_bmv_key(const char *key, char *err, size_t errlen) {
+    String k = key;
+    k.trim();
+    k.replace(" ", "");
+    k.toLowerCase();
+    if (!bmv_set_key(k.c_str())) { snprintf(err, errlen, "The key is 32 letters and digits (0-9, a-f)"); return false; }
+    prefs.putString("bmvkey", k);
+    Log.printf("Battery monitor key %s\n", k.length() ? "saved" : "cleared");
+    return true;
+}
+
+bool panel_set_bmv_show(int bits, char *err, size_t errlen) {
+    if (bits < 0 || bits > SHOW_ALL) { snprintf(err, errlen, "Bad choice"); return false; }
+    prefs.putUChar("bmvshow", bits);
+    return true;
+}
+
+// The battery reading for the header bar, with the items chosen on the setup page,
+// such as "85%  12.8V  +2.1A"; nothing if there isn't a recent reading.
+static void update_battery() {
+    BmvData d;
+    uint32_t age;
+    char text[48] = "";
+    if (bmv_data(d, age)) {
+        uint8_t show = prefs.getUChar("bmvshow", SHOW_V | SHOW_A);
+        float a = fabsf(d.amps) < 0.05f ? 0 : d.amps;   // no "-0.0A"
+        int n = 0;
+        auto add = [&](const char *fmt, auto... args) {
+            if (n) n += snprintf(text + n, sizeof(text) - n, "  ");
+            if (n < (int)sizeof(text)) n += snprintf(text + n, sizeof(text) - n, fmt, args...);
+        };
+        if ((show & SHOW_SOC) && !isnan(d.soc)) add("%.0f%%", d.soc);
+        if (show & SHOW_V) add("%.1fV", d.volts);
+        if (show & SHOW_A) add("%+.1fA", a);
+        if (show & SHOW_W) add("%+.0fW", a * d.volts);
+        if ((show & SHOW_TTG) && d.ttg_min >= 0) add("%ldh%02ldm", (long)(d.ttg_min / 60), (long)(d.ttg_min % 60));
+    }
+    ui_set_battery(text);
+}
+
+// ---------- test data ----------
+
+static void test_tick() {
+    if (!testMode) return;
+    float t = millis() / 1000.0f;
+    BmvData d;
+    d.amps = 4.2f + 2.5f * sinf(t / 23);
+    d.volts = 13.2f + 0.04f * d.amps;
+    d.soc = 78 + 3 * sinf(t / 300);
+    d.consumed_ah = -38.5f + sinf(t / 300) * 5;
+    d.ttg_min = d.amps > 0 ? -1 : 1270;
+    d.aux_type = 0;
+    d.aux = 12.71f;
+    d.alarm = 0;
+    bmv_inject(d);
+    tank_heard(0, 0, 54 + sinf(t / 200), 120);     // fuel, 120 L
+    tank_heard(1, 0, 31 + sinf(t / 150), 200);     // fresh water, 200 L
+}
+
+void panel_set_test(bool on) {
+    if (on == testMode) return;
+    testMode = on;
+    prefs.putBool("test", on);   // kept across restarts: "TEST DATA" shows in the header while on
+    memset(tanks, 0, sizeof(tanks));
+    hist_demo(on);
+    ui_set_test_data(on);
+    test_tick();
+    Log.printf("Test data %s\n", on ? "on: made-up battery, tanks and history" : "off");
+}
+
+void run_command(const char *line) {
+    if (!strcmp(line, "test on")) panel_set_test(true);
+    else if (!strcmp(line, "test off")) panel_set_test(false);
+    else if (!strcmp(line, "memory")) print_memory("now");
+    else if (!strcmp(line, "restart")) { Log.println("Restarting"); delay(200); ESP.restart(); }
+    else if (line[0]) Log.println("Commands: test on, test off, memory, restart");
+}
+
+static void serial_commands() {
+    static char line[32];
+    static int len = 0;
+    while (Serial.available()) {
+        char c = Serial.read();
+        if (c != '\n' && c != '\r') { if (len < (int)sizeof(line) - 1) line[len++] = c; continue; }
+        line[len] = 0;
+        run_command(line);
+        len = 0;
+    }
 }
 
 bool panel_set_sensing(int unit, int mask, char *err, size_t errlen) {
@@ -441,7 +792,7 @@ bool panel_set_sensing(int unit, int mask, char *err, size_t errlen) {
     // Not shown as changed until the unit reports it back; ask again if that's lost
     u->settingsKnown = false;
     u->lastAsk = millis();
-    Serial.printf("Sensing for unit %d set to %02X\n", unit, mask);
+    Log.printf("Sensing for unit %d set to %02X\n", unit, mask);
     return true;
 }
 
@@ -450,7 +801,7 @@ bool panel_set_sensing(int unit, int mask, char *err, size_t errlen) {
 void on_settings_changed(int brightness, bool night) {
     prefs.putInt("brightness", brightness);
     prefs.putBool("night", night);
-    Serial.printf("Settings saved: brightness %d%%, night mode %s\n", brightness, night ? "on" : "off");
+    Log.printf("Settings saved: brightness %d%%, night mode %s\n", brightness, night ? "on" : "off");
 }
 
 // Restart if loop() stops running for 15 s. Crashes already restart; this catches hangs,
@@ -463,13 +814,21 @@ static void start_watchdog() {
 
 void setup() {
     Serial.begin(115200);
+    // Times on charts in UK time, with summer time
+    setenv("TZ", UK_TZ, 1);
+    tzset();
     prefs.begin("panel", false);
     config_load();
     board_init();
     ui_create(prefs.getInt("brightness", 100), prefs.getBool("night", false));
     web_init(prefs);
+    net_begin(prefs);
     n2k_begin();
-    Serial.println("Switch panel ready");
+    if (prefs.isKey("bmvkey")) bmv_begin(prefs.getString("bmvkey", "").c_str());
+    hist_begin();
+    if (prefs.getBool("test", false)) panel_set_test(true);
+    print_memory("at start");
+    Log.println("Switch panel ready");
     start_watchdog();
 }
 
@@ -479,7 +838,7 @@ void loop() {
     NMEA2000.checkBus();
     if (NMEA2000.ReadResetAddressChanged()) {
         prefs.putUChar("addr", NMEA2000.GetN2kSource());
-        Serial.printf("N2K address now %u\n", NMEA2000.GetN2kSource());
+        Log.printf("N2K address now %u\n", NMEA2000.GetN2kSource());
     }
 
     static uint32_t lastTick = 0;
@@ -488,11 +847,34 @@ void loop() {
         refresh_states();   // catches units going quiet
         check_timers();
         check_pending();
+        test_tick();
+        update_battery();
         ask_settings();
+        ui_tick();
     }
 
+    // Readings into the history every 10 s (means per hour are kept)
+    static uint32_t lastSample = 0;
+    if (millis() - lastSample >= 10000) {
+        lastSample = millis();
+        BmvData d;
+        uint32_t age;
+        if (bmv_data(d, age)) {
+            hist_sample(HM_SOC, d.soc);
+            hist_sample(HM_VOLTS, d.volts);
+            hist_sample(HM_AMPS, d.amps);
+            if (d.aux_type != 3) hist_sample(HM_AUX, d.aux);
+        }
+        TankInfo t[MAX_TANKS];
+        int n = boat_tanks(t, MAX_TANKS);
+        for (int k = 0; k < n; k++) if (t[k].slot >= 0) hist_sample(HM_TANK0 + t[k].slot, t[k].level);
+        hist_loop();
+    }
+    serial_commands();
+    net_loop();
+
     if (web_loop()) {
-        Serial.println("Setup page idle for 15 minutes");
+        Log.println("Setup page idle for 15 minutes");
         ui_close_setup();
     }
 

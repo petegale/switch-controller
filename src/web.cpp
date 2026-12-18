@@ -1,5 +1,7 @@
 #include "web.h"
+#include "net.h"
 #include "web_page.h"
+#include "history.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ArduinoJson.h>
@@ -12,11 +14,15 @@ static const uint32_t IDLE_MS = 15UL * 60 * 1000;
 
 static char ssid[33];
 static char password[12];
-static const char *URL = "http://192.168.4.1";
+static const char *AP_URL = "http://192.168.4.1";
+static char homeUrl[40];
+static bool onHome = false;   // serving on your own Wi-Fi rather than the setup network
+#define URL web_url()
 
 const char *web_ssid() { return ssid; }
 const char *web_password() { return password; }
-const char *web_url() { return URL; }
+const char *web_url() { return onHome ? homeUrl : AP_URL; }
+bool web_on_home() { return active && onHome; }
 
 static void touch() { lastUse = millis(); }
 
@@ -71,6 +77,32 @@ void web_init(Preferences &prefs) {
         if (panel_set_sensing(d["unit"] | -1, d["mask"] | -1, err, sizeof(err))) server.send(200, "application/json", "{\"ok\":true}");
         else send_error(400, err);
     });
+    server.on("/api/bmv", HTTP_POST, [] {
+        touch();
+        JsonDocument d;
+        if (deserializeJson(d, server.arg("plain"))) { send_error(400, "Bad request"); return; }
+        char err[96] = "";
+        bool ok = true;
+        if (d["key"].is<const char *>()) ok = panel_set_bmv_key(d["key"] | "", err, sizeof(err));
+        if (ok && d["show"].is<int>()) ok = panel_set_bmv_show(d["show"] | -1, err, sizeof(err));
+        if (ok && d["test"].is<bool>()) panel_set_test(d["test"] | false);
+        if (ok) server.send(200, "application/json", "{\"ok\":true}");
+        else send_error(400, err);
+    });
+    // The phone or laptop's clock, sent when the page opens (as VictronConnect does)
+    server.on("/api/time", HTTP_POST, [] {
+        JsonDocument d;
+        if (!deserializeJson(d, server.arg("plain")) && d["t"].is<uint32_t>()) hist_set_time(d["t"].as<uint32_t>(), "the setup page");
+        server.send(200, "application/json", "{\"ok\":true}");
+    });
+    server.on("/api/wifi", HTTP_POST, [] {
+        touch();
+        JsonDocument d;
+        if (deserializeJson(d, server.arg("plain"))) { send_error(400, "Bad request"); return; }
+        char err[96];
+        if (net_set(d["ssid"] | "", d["pass"] | "", err, sizeof(err))) server.send(200, "application/json", "{\"ok\":true}");
+        else send_error(400, err);
+    });
     // Anything else (phones checking for internet, mistyped addresses): go to the page
     server.onNotFound([] {
         server.sendHeader("Location", URL);
@@ -80,26 +112,47 @@ void web_init(Preferences &prefs) {
 
 bool web_start() {
     if (active) { touch(); return true; }
-    WiFi.mode(WIFI_AP);
+    // On your own Wi-Fi: serve the page there, no setup network needed
+    if (net_connected()) {
+        snprintf(homeUrl, sizeof(homeUrl), "http://%s", net_ip().c_str());
+        onHome = true;
+        server.begin();
+        active = true;
+        touch();
+        Log.printf("Setup page on %s: %s\n", net_ssid(), homeUrl);
+        return true;
+    }
+    onHome = false;
+    // Your Wi-Fi is saved but not in range: stop looking while the setup network is on
+    net_pause();
+    WiFi.mode(net_configured() ? WIFI_AP_STA : WIFI_AP);
     if (!WiFi.softAP(ssid, password)) {
-        Serial.println("Wi-Fi access point failed to start");
-        WiFi.mode(WIFI_OFF);
+        Log.println("Wi-Fi access point failed to start");
+        WiFi.mode(net_configured() ? WIFI_STA : WIFI_OFF);
+        net_resume();
         return false;
     }
     server.begin();
     active = true;
     touch();
-    Serial.printf("Wi-Fi on: %s, password %s, %s\n", ssid, password, URL);
+    Log.printf("Wi-Fi on: %s, password %s, %s\n", ssid, password, URL);
     return true;
 }
 
 void web_stop() {
     if (!active) return;
     server.stop();
+    if (onHome) {
+        onHome = false;
+        active = false;
+        Log.println("Setup page off");
+        return;
+    }
     WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
+    WiFi.mode(net_configured() ? WIFI_STA : WIFI_OFF);
     active = false;
-    Serial.println("Wi-Fi off");
+    Log.println("Setup network off");
+    net_resume();   // look for your Wi-Fi again
 }
 
 bool web_loop() {

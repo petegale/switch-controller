@@ -13,3 +13,6 @@ void board_check_sleep(uint32_t timeout_ms);
 // Wake the screen without a touch (a circuit went into fault or a unit was lost),
 // and restart the sleep countdown so it stays lit for a full period.
 void board_wake();
+
+// Backlight off for a firmware update (writing flash makes the picture flicker).
+void board_dark();

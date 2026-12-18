@@ -4,7 +4,13 @@
 
 #define LV_COLOR_DEPTH 16
 
-#define LV_USE_STDLIB_MALLOC  LV_STDLIB_CLIB
+// LVGL's objects live in a 2 MB pool in PSRAM, leaving the small internal memory
+// for Wi-Fi (the setup page) and Bluetooth (the battery monitor). Draw buffers are
+// still internal (board.cpp), so drawing speed is unchanged.
+#define LV_USE_STDLIB_MALLOC  LV_STDLIB_BUILTIN
+#define LV_MEM_SIZE           (2 * 1024 * 1024)
+#define LV_MEM_POOL_INCLUDE   <esp_heap_caps.h>
+#define LV_MEM_POOL_ALLOC(size) heap_caps_malloc(size, MALLOC_CAP_SPIRAM)
 #define LV_USE_STDLIB_STRING  LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 

@@ -1,4 +1,4 @@
-# Kelpie switch panel (prototype)
+# NMEA 2000 switch controller
 
 Touchscreen switch panel for two Waveshare boards:
 - **ESP32-S3-Touch-LCD-5B**: 1024 x 600 (default)

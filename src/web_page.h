@@ -1,6 +1,7 @@
 #pragma once
 
-// The circuit setup page, served at http://192.168.4.1 while the setup panel is open.
+// The circuit setup page, served while the setup panel is open: at http://192.168.4.1 on the
+// screen's own network, or at its address on your Wi-Fi once it has joined one.
 // Plain HTML and JavaScript, no outside files, so it works with no internet.
 
 static const char WEB_PAGE[] = R"HTML(<!doctype html>
@@ -50,6 +51,33 @@ Untick Sensed for a channel with no sense wire, so it doesn't show as a fault.</
 <h2>Order on screen</h2>
 <div id=order></div>
 
+<h2>Battery monitor</h2>
+<p class=muted>Reads a Victron BMV-712 over Bluetooth, for the header bar and the battery page.
+In VictronConnect, open the BMV, then the settings cog, Product info. Turn on Instant Readout via Bluetooth,
+then tap Show next to Instant Readout details and copy the encryption key here.</p>
+<div class=row><input id=bmvkey placeholder="32-character encryption key" maxlength=40 autocomplete=off style="flex:1;font-family:monospace">
+<button id=bmvsave>Save key</button><button id=bmvoff>Turn off</button></div>
+<p id=bmvstat class=muted></p>
+<p>In the header bar show:
+<label><input type=checkbox class=bshow value=1> charge %</label>
+<label><input type=checkbox class=bshow value=2> volts</label>
+<label><input type=checkbox class=bshow value=4> amps</label>
+<label><input type=checkbox class=bshow value=8> watts</label>
+<label><input type=checkbox class=bshow value=16> time left</label></p>
+
+<h2>Your Wi-Fi</h2>
+<p class=muted>Join your home or boat Wi-Fi. The screen stays on it, and next time you open setup it shows a code
+for this page on your Wi-Fi, so your phone or laptop keeps its internet. It's also used for updates.</p>
+<div class=row><input id=wssid placeholder="Network name" maxlength=32 autocomplete=off style="flex:1">
+<input id=wpass type=password placeholder="Password" maxlength=63 autocomplete=off style="flex:1"></div>
+<div class=row><button id=wsave>Join</button><button id=wforget>Forget</button></div>
+<p id=wstat class=muted></p>
+
+<h2>Test data</h2>
+<p class=muted>Shows made-up battery readings, tank levels and a year of history, to try the battery and tank pages.
+Nothing made up is saved. It stays on after a restart until you turn it off here, and the screen shows TEST DATA while it's on.</p>
+<p><label><input type=checkbox id=testdata> Show test data</label></p>
+
 <h2>Backup</h2>
 <p class=muted>Download keeps a copy of this layout, including unsaved changes. Loading a file replaces the layout on this page; press Save to use it.</p>
 <div class=row><button id=dl>Download layout</button>
@@ -73,7 +101,8 @@ function nch(id){const u=unitInfo(id);let n=Math.max(8,u?u.ch.length:0);cfg.circ
 const ruleCount=k=>k.off.length+k.with.length+(k.timer?1:0)+(k.confirm?1:0);
 
 async function load(){
-  try{const r=await fetch('/api/state');const s=await r.json();cfg=s.config;units=s.units;renderAll();msg('')}
+  fetch('/api/time',{method:'POST',body:JSON.stringify({t:Math.floor(Date.now()/1000)})}).catch(()=>{});
+  try{const r=await fetch('/api/state');const s=await r.json();cfg=s.config;units=s.units;renderAll();bmvLive(s.bmv,s.test);wifiLive(s.wifi);msg('')}
   catch(e){msg('Could not reach the screen. Is this phone on its Wi-Fi?','err')}
 }
 function renderAll(){$('title').value=cfg.title;renderGroups();renderUnits();renderOrder()}
@@ -133,6 +162,37 @@ function renderOrder(){
   }).join('');
 }
 
+function wifiLive(w){
+  if(!w)return;
+  $('wstat').textContent=!w.ssid?'Not joined to a network.':w.connected?`Joined ${w.ssid}: ${w.ip} (${w.host})`:`Joining ${w.ssid}… (check the name and password if this stays)`;
+}
+async function wifiSend(ssid,pass){
+  try{const r=await fetch('/api/wifi',{method:'POST',body:JSON.stringify({ssid,pass})});
+    if(r.ok){$('wpass').value='';msg(ssid?`Joining ${ssid}`:'Wi-Fi forgotten','ok')}else msg((await r.json()).error,'err')}
+  catch(e){msg('Could not reach the screen','err')}
+}
+function bmvLive(b,test){
+  if(test!=null&&document.activeElement!=$('testdata'))$('testdata').checked=test;
+  if(!b)return;
+  if(b.show!=null)document.querySelectorAll('.bshow').forEach(c=>{if(document.activeElement!=c)c.checked=!!(b.show&+c.value)});
+  $('bmvstat').textContent=!b.set?'Not set up.':b.v!=null?`Receiving: ${b.v.toFixed(2)} V, ${b.a>0?'+':''}${b.a.toFixed(2)} A`:'Key saved. Waiting for the BMV… (it must be within Bluetooth range)';
+}
+async function bmvPost(o,ok){
+  try{const r=await fetch('/api/bmv',{method:'POST',body:JSON.stringify(o)});
+    if(r.ok)msg(ok,'ok');else msg((await r.json()).error,'err')}
+  catch(e){msg('Could not reach the screen','err')}
+}
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.classList.contains('bshow')){let s=0;document.querySelectorAll('.bshow').forEach(c=>{if(c.checked)s|=+c.value});bmvPost({show:s},'Header items saved')}
+  else if(t.id=='testdata')bmvPost({test:t.checked},t.checked?'Test data on':'Test data off');
+});
+async function bmvSend(key){
+  try{const r=await fetch('/api/bmv',{method:'POST',body:JSON.stringify({key})});
+    if(r.ok){$('bmvkey').value='';msg(key?'Battery monitor key saved':'Battery monitor turned off','ok')}else msg((await r.json()).error,'err')}
+  catch(e){msg('Could not reach the screen','err')}
+}
+
 function live(){
   unitList().forEach(id=>{
     const u=unitInfo(id),h=$('uh-'+id),heard=u&&u.age<10;
@@ -150,7 +210,7 @@ function live(){
 async function poll(){
   try{
     const s=await(await fetch('/api/state')).json();
-    const before=unitList().join();units=s.units;
+    const before=unitList().join();units=s.units;bmvLive(s.bmv,s.test);wifiLive(s.wifi);
     if(unitList().join()!=before){if(dirty)msg('Another switch unit was found. Save, then reload the page to see it.');else{cfg=s.config;renderAll()}}
     else live();
   }catch(e){msg('Lost contact with the screen. Is this phone still on its Wi-Fi?','err')}
@@ -237,6 +297,10 @@ document.addEventListener('click',e=>{
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,1)],{type:'application/json'}));
     a.download='switch-panel-layout.json';document.body.appendChild(a);a.click();a.remove()}
   else if(t.id=='save')save();
+  else if(t.id=='bmvsave'){const k=$('bmvkey').value.replace(/\s/g,'');if(!/^[0-9a-fA-F]{32}$/.test(k)){msg('The key is 32 letters and digits (0-9, a-f)','err');return}bmvSend(k)}
+  else if(t.id=='bmvoff')bmvSend('');
+  else if(t.id=='wsave'){const n=$('wssid').value.trim();if(!n){msg('Enter the network name','err');return}wifiSend(n,$('wpass').value)}
+  else if(t.id=='wforget')wifiSend('','');
 });
 
 async function save(){

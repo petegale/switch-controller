@@ -1,0 +1,173 @@
+#include "net.h"
+#include <WiFi.h>
+#include <ArduinoOTA.h>
+#include <esp_task_wdt.h>
+#include "board.h"
+#include "history.h"
+#include <time.h>
+#include <esp_app_desc.h>
+
+#ifndef OTA_PASSWORD
+#error "OTA_PASSWORD not set: it comes from ota_password.txt via set_ota_password.py"
+#endif
+
+LogOut Log;
+
+static Preferences *store = nullptr;
+static char ssid[33] = "";
+static char host[32] = "";
+static char hostLocal[40] = "";
+static bool otaStarted = false;
+static bool wasConnected = false;
+
+static WiFiServer telnet(23);
+static WiFiClient client;
+static bool authed = false;
+static int tries = 0;
+static char line[64];
+static int len = 0;
+
+size_t LogOut::write(uint8_t c) { return write(&c, 1); }
+
+size_t LogOut::write(const uint8_t *buf, size_t n) {
+    Serial.write(buf, n);
+    if (authed && client && client.connected()) client.write(buf, n);
+    return n;
+}
+
+static void start_station() {
+    WiFi.setHostname(host);
+    WiFi.mode(WiFi.getMode() & WIFI_AP ? WIFI_AP_STA : WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(ssid, store->getString("stapass", "").c_str());
+}
+
+void net_begin(Preferences &prefs) {
+    store = &prefs;
+    uint64_t efuse = ESP.getEfuseMac();
+    snprintf(host, sizeof(host), "switch-panel-%02x%02x", (uint8_t)(efuse >> 32), (uint8_t)(efuse >> 40));
+    snprintf(hostLocal, sizeof(hostLocal), "%s.local", host);
+    strlcpy(ssid, prefs.getString("stassid", "").c_str(), sizeof(ssid));
+    if (ssid[0]) start_station();
+}
+
+static bool paused = false;
+
+void net_pause() {
+    if (!ssid[0] || paused) return;
+    paused = true;
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false);
+    Log.printf("Wi-Fi %s not found: stopped looking while setup is open\n", ssid);
+}
+
+void net_resume() {
+    if (!paused) return;
+    paused = false;
+    if (ssid[0]) start_station();
+}
+
+bool net_configured() { return ssid[0]; }
+const char *net_ssid() { return ssid; }
+bool net_connected() { return ssid[0] && WiFi.status() == WL_CONNECTED; }
+String net_ip() { return net_connected() ? WiFi.localIP().toString() : String(""); }
+const char *net_host() { return hostLocal; }
+
+bool net_set(const char *s, const char *p, char *err, size_t errlen) {
+    if (strlen(s) > 32) { snprintf(err, errlen, "The network name is at most 32 characters"); return false; }
+    if (strlen(p) > 63) { snprintf(err, errlen, "The password is at most 63 characters"); return false; }
+    WiFi.disconnect(false, true);
+    strlcpy(ssid, s, sizeof(ssid));
+    store->putString("stassid", ssid);
+    store->putString("stapass", p);
+    if (ssid[0]) {
+        paused = false;
+        start_station();
+        Log.printf("Joining Wi-Fi %s\n", ssid);
+    } else {
+        WiFi.mode(WiFi.getMode() & WIFI_AP ? WIFI_AP : WIFI_OFF);
+        Log.println("Wi-Fi network forgotten");
+    }
+    return true;
+}
+
+static void start_ota() {
+    ArduinoOTA.setHostname(host);
+    ArduinoOTA.setPassword(OTA_PASSWORD);
+    ArduinoOTA.setRebootOnSuccess(true);
+    ArduinoOTA.onStart([] {
+        // The upload blocks the loop for ~20 s: stop the loop watchdog restarting us
+        disableLoopWDT();
+        board_dark();   // writing flash makes the picture flicker; the restart lights it again
+        Log.println("Update over Wi-Fi: starting");
+    });
+    ArduinoOTA.onEnd([] { Log.println("Update over Wi-Fi: done, restarting"); });
+    ArduinoOTA.onError([](ota_error_t e) {
+        Log.printf("Update over Wi-Fi failed (%u)\n", e);
+        board_wake();
+        enableLoopWDT();
+    });
+    ArduinoOTA.begin();
+    telnet.begin();
+    telnet.setNoDelay(true);
+    otaStarted = true;
+}
+
+static void handle_telnet() {
+    if (telnet.hasClient()) {
+        WiFiClient c = telnet.accept();
+        if (client && client.connected()) { c.println("Someone else is connected"); c.stop(); }
+        else {
+            client = c;
+            authed = false;
+            tries = 0;
+            len = 0;
+            client.print("Switch panel. Password: ");
+        }
+    }
+    if (!client || !client.connected()) { authed = false; return; }
+    while (client.available()) {
+        char ch = client.read();
+        if (ch != '\n' && ch != '\r') { if (len < (int)sizeof(line) - 1) line[len++] = ch; continue; }
+        if (!len) continue;
+        line[len] = 0;
+        len = 0;
+        if (!authed) {
+            if (!strcmp(line, OTA_PASSWORD)) {
+                authed = true;
+                // The firmware's fingerprint (start of its ELF SHA-256), to check an update went on
+                char sha[17];
+                esp_app_get_elf_sha256(sha, sizeof(sha));
+                client.printf("Logged in. Firmware %s.\r\nThe log follows; type a command and press Enter.\r\n", sha);
+            } else if (++tries >= 3) {
+                client.println("Wrong password");
+                client.stop();
+            } else {
+                client.print("Wrong password. Password: ");
+            }
+            continue;
+        }
+        run_command(line);
+    }
+}
+
+void net_loop() {
+    if (!ssid[0] || paused) return;
+    bool up = WiFi.status() == WL_CONNECTED;
+    if (up && !wasConnected) {
+        Log.printf("Wi-Fi %s joined: %s, %s\n", ssid, WiFi.localIP().toString().c_str(), hostLocal);
+        if (!otaStarted) start_ota();
+        configTzTime(UK_TZ, "pool.ntp.org", "time.cloudflare.com");   // the time, from the internet
+    }
+    static uint32_t lastTimeCheck = 0;
+    if (up && millis() - lastTimeCheck > 60000) {
+        lastTimeCheck = millis();
+        time_t t = time(nullptr);
+        if (t > 1700000000) hist_set_time((uint32_t)t, "the internet");
+    }
+    if (!up && wasConnected) Log.printf("Wi-Fi %s lost\n", ssid);
+    wasConnected = up;
+    if (!otaStarted) return;
+    ArduinoOTA.handle();
+    handle_telnet();
+}

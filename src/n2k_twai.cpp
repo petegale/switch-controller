@@ -1,4 +1,5 @@
 #include "n2k_twai.h"
+#include "net.h"
 #include <Arduino.h>
 #include "driver/twai.h"
 
@@ -12,11 +13,11 @@ bool tNMEA2000_twai::CANOpen() {
     twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
     if (twai_driver_install(&g, &t, &f) != ESP_OK) {
-        Serial.println("CAN: driver install failed");
+        Log.println("CAN: driver install failed");
         return false;
     }
     if (twai_start() != ESP_OK) {
-        Serial.println("CAN: start failed");
+        Log.println("CAN: start failed");
         twai_driver_uninstall();   // so the next try can install it again
         return false;
     }
@@ -68,12 +69,12 @@ void tNMEA2000_twai::checkBus() {
     if (twai_get_status_info(&s) != ESP_OK) return;
 
     if (s.state == TWAI_STATE_BUS_OFF && state_ == RUNNING) {
-        Serial.println("CAN: bus-off, recovering");
+        Log.println("CAN: bus-off, recovering");
         state_ = RECOVERING;
         twai_initiate_recovery();
     } else if (s.state == TWAI_STATE_STOPPED && state_ == RECOVERING) {
         if (twai_start() == ESP_OK) {
-            Serial.println("CAN: recovered");
+            Log.println("CAN: recovered");
             state_ = RUNNING;
         }
     }

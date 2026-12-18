@@ -1,4 +1,5 @@
 #include "board.h"
+#include "net.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <lvgl.h>
@@ -86,6 +87,9 @@ static void expander_and_touch_reset() {
 static bool asleep = false;    // backlight off, waiting for a touch
 static bool swallow = false;   // the touch that woke the screen: ignore it until the finger lifts
 
+static void set_backlight(bool on);
+void board_dark() { asleep = true; set_backlight(false); }   // board_wake lights it again
+
 static void set_backlight(bool on) {
     ch422g_write(CH422G_OUT, (on ? EXIO_BL : 0) | EXIO_LCD_RST | (1 << 5) | EXIO_TP_RST);
 }
@@ -95,14 +99,14 @@ void board_wake() {
     if (!asleep) return;
     asleep = false;
     set_backlight(true);
-    Serial.println("Screen awake (alert)");
+    Log.println("Screen awake (alert)");
 }
 
 void board_check_sleep(uint32_t timeout_ms) {
     if (!asleep && lv_display_get_inactive_time(NULL) > timeout_ms) {
         asleep = true;
         set_backlight(false);
-        Serial.println("Screen asleep");
+        Log.println("Screen asleep");
     }
 }
 
@@ -156,7 +160,7 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
         swallow = true;
         set_backlight(true);
         lv_display_trigger_activity(NULL);
-        Serial.println("Screen awake");
+        Log.println("Screen awake");
     }
     if (swallow && !pressed) swallow = false;
     data->state = (pressed && !asleep && !swallow) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
@@ -239,4 +243,5 @@ void board_init() {
     lv_indev_t *touch = lv_indev_create();
     lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(touch, touch_read_cb);
+    lv_indev_set_long_press_time(touch, 600);   // press and hold a switch for its details
 }
