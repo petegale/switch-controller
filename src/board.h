@@ -1,4 +1,5 @@
 #pragma once
+#include <lvgl.h>
 #include <stdint.h>
 
 // Waveshare ESP32-S3-Touch-LCD-4.3B (800x480) or -5B (1024x600) bring-up:
@@ -16,3 +17,12 @@ void board_wake();
 
 // Backlight off for a firmware update (writing flash makes the picture flicker).
 void board_dark();
+
+// Drawing speed, for the telnet "swipetest" command
+void board_perf_reset();
+void board_perf_report();
+
+// Sees every touch before LVGL does; returns true while it has taken the finger over
+// (a page swipe), so LVGL sees no touch
+typedef bool (*board_touch_hook_t)(lv_indev_t *indev, bool down, int x, int y);
+void board_set_touch_hook(board_touch_hook_t hook);

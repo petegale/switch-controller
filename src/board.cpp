@@ -129,6 +129,9 @@ static void gt911_write_reg(uint16_t reg, uint8_t val) {
     Wire.endTransmission();
 }
 
+static board_touch_hook_t touch_hook = nullptr;
+void board_set_touch_hook(board_touch_hook_t hook) { touch_hook = hook; }
+
 static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
     static bool pressed = false;
     static int16_t lx = 0, ly = 0;
@@ -163,7 +166,10 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
         Log.println("Screen awake");
     }
     if (swallow && !pressed) swallow = false;
-    data->state = (pressed && !asleep && !swallow) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    bool down = pressed && !asleep && !swallow;
+    // A page swipe takes the finger over: LVGL then sees no touch until it lifts
+    if (touch_hook && touch_hook(indev, down, lx, ly)) down = false;
+    data->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
 // ---------- LCD ----------
@@ -198,6 +204,8 @@ static void lcd_init() {
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
 }
 
+static uint16_t perf_each[40];   // each frame, in tenths of a ms
+static uint32_t perf_frames, perf_draw_us, perf_flush_us, perf_max_us, perf_start_us, perf_from_ms;
 static uint8_t *rot_buf = nullptr;   // used when a portrait layout rotates the screen
 
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
@@ -215,11 +223,37 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
         px = rot_buf;
     }
     // For RGB panels this copies into the frame buffer and returns straight away
+    uint32_t t0 = micros();
     esp_lcd_panel_draw_bitmap(panel, a.x1, a.y1, a.x2 + 1, a.y2 + 1, px);
+    perf_flush_us += micros() - t0;
     lv_display_flush_ready(disp);
 }
 
 static uint32_t tick_cb() { return millis(); }
+
+// ---------- Drawing speed (telnet "swipetest" and "pagetest") ----------
+static void perf_cb(lv_event_t *e) {
+    uint32_t now = micros();
+    if (lv_event_get_code(e) == LV_EVENT_REFR_START) { perf_start_us = now; return; }
+    if (!perf_start_us) return;
+    uint32_t t = now - perf_start_us;
+    perf_start_us = 0;
+    if (perf_frames < 40) perf_each[perf_frames] = (uint16_t)LV_MIN(t / 100, 65535);
+    perf_frames++;
+    perf_draw_us += t;
+    if (t > perf_max_us) perf_max_us = t;
+}
+void board_perf_reset() { perf_frames = perf_draw_us = perf_flush_us = perf_max_us = 0; perf_from_ms = millis(); }
+void board_perf_report() {
+    uint32_t ms = millis() - perf_from_ms;
+    if (!perf_frames) { Log.println("No frames drawn"); return; }
+    Log.printf("%u frames in %u ms; per frame %.1f ms (copy to screen %.1f ms), slowest %.1f ms\n",
+               perf_frames, ms, perf_draw_us / 1000.0f / perf_frames,
+               perf_flush_us / 1000.0f / perf_frames, perf_max_us / 1000.0f);
+    char line[300]; int n = 0;
+    for (uint32_t i = 0; i < perf_frames && i < 40 && n < 280; i++) n += snprintf(line + n, sizeof(line) - n, "%u ", perf_each[i] / 10);
+    Log.printf("  each frame (ms): %s\n", line);
+}
 
 void board_init() {
     Wire.begin(PIN_SDA, PIN_SCL, 400000);
@@ -239,6 +273,8 @@ void board_init() {
     rot_buf = (uint8_t *)heap_caps_malloc(buf_bytes, MALLOC_CAP_SPIRAM);
     lv_display_set_buffers(disp, buf1, buf2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush_cb);
+    lv_display_add_event_cb(disp, perf_cb, LV_EVENT_REFR_START, NULL);
+    lv_display_add_event_cb(disp, perf_cb, LV_EVENT_REFR_READY, NULL);
 
     lv_indev_t *touch = lv_indev_create();
     lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);

@@ -769,7 +769,41 @@ void run_command(const char *line) {
     else if (!strcmp(line, "test off")) panel_set_test(false);
     else if (!strcmp(line, "memory")) print_memory("now");
     else if (!strcmp(line, "restart")) { Log.println("Restarting"); delay(200); ESP.restart(); }
-    else if (line[0]) Log.println("Commands: test on, test off, memory, restart");
+    else if (!strcmp(line, "idletest")) {
+        // Count redraws over 3 s with nothing touched
+        board_perf_reset();
+        lv_timer_t *t = lv_timer_create([](lv_timer_t *t) { Log.print("Idle 3 s: "); board_perf_report(); lv_timer_delete(t); }, 3000, NULL);
+        (void)t;
+    }
+    else if (!strcmp(line, "pagetest")) {
+        // Time a full redraw of each page, standing still
+        for (int pg = 0; pg < 3; pg++) {
+            ui_go_page_now(pg);
+            lv_refr_now(NULL);
+            board_perf_reset();
+            for (int k = 0; k < 5; k++) { lv_obj_invalidate(lv_screen_active()); lv_refr_now(NULL); }
+            Log.printf("Page %d: ", pg + 1);
+            board_perf_report();
+        }
+        ui_go_page_now(0);
+    }
+    else if (!strcmp(line, "swipetest")) {
+        // Page 1 -> 2 -> 3 -> 1, timing the drawing of each slide
+        static int step;
+        step = 0;
+        ui_go_page(0);
+        lv_timer_t *t = lv_timer_create([](lv_timer_t *t) {
+            static const int pages[] = { 1, 2, 0 };
+            if (step > 0) board_perf_report();
+            if (step == 3) { lv_timer_delete(t); return; }
+            board_perf_reset();
+            lv_display_trigger_activity(NULL);   // otherwise the 2-minute idle return takes it back to the switches
+            Log.printf("Page %d to %d\n", ui_current_page() + 1, pages[step] + 1);
+            ui_go_page(pages[step++]);
+        }, 1200, NULL);
+        (void)t;
+    }
+    else if (line[0]) Log.println("Commands: test on, test off, memory, restart, swipetest, pagetest, idletest");
 }
 
 static void serial_commands() {

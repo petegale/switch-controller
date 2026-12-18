@@ -3,6 +3,7 @@
 #include "board.h"
 #include "pages.h"
 #include <lvgl.h>
+#include <lvgl_private.h>   // the touch's pressed object, to cancel it when a swipe starts
 #include <string.h>
 #include <ctype.h>
 
@@ -818,14 +819,172 @@ static int current_page() {
     return 0;
 }
 
-void ui_go_page(int page) {
-    if (!tileview || page < 0 || page >= N_PAGES) return;
-    lv_tileview_set_tile_by_index(tileview, page, 0, LV_ANIM_ON);
+int ui_current_page() { return current_page(); }
+
+// ---------- page swipe ----------
+// Swiping pulls a skeleton of the next page (its boxes, no text) over the top of the
+// current one. Only the skeleton moves, and flat boxes are quick to draw, so it keeps
+// up with the finger. Once it lands, the real page is shown in one go.
+
+static lv_obj_t *sheet = nullptr;   // the sliding skeleton, under the header bar
+static int sheet_target = -1;       // page the skeleton belongs to; -1 when none
+static bool sheet_from_right = true;   // which side the sheet comes in from
+static int32_t sheet_x = 0;         // where the sheet is (LVGL only works out positions when it draws)
+
+// Copy the boxes of a page onto the sheet: same places, colours, corners and borders
+static void skeleton_copy(lv_obj_t *from, lv_obj_t *page, int depth) {
+    uint32_t n = lv_obj_get_child_count(from);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *o = lv_obj_get_child(from, i);
+        if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue;
+        lv_opa_t bg = lv_obj_get_style_bg_opa(o, LV_PART_MAIN);
+        int32_t bw = lv_obj_get_style_border_width(o, LV_PART_MAIN);
+        lv_opa_t bo = lv_obj_get_style_border_opa(o, LV_PART_MAIN);
+        if (bg > LV_OPA_10 || (bw > 0 && bo > LV_OPA_10)) {
+            lv_area_t a, pa;
+            lv_obj_get_coords(o, &a);
+            lv_obj_get_coords(page, &pa);
+            lv_obj_t *r = lv_obj_create(sheet);
+            lv_obj_remove_style_all(r);
+            lv_obj_remove_flag(r, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+            lv_obj_set_pos(r, a.x1 - pa.x1, a.y1 - pa.y1 - BAR_H);
+            lv_obj_set_size(r, lv_area_get_width(&a), lv_area_get_height(&a));
+            lv_obj_set_style_radius(r, lv_obj_get_style_radius(o, LV_PART_MAIN), 0);
+            lv_obj_set_style_bg_color(r, lv_obj_get_style_bg_color(o, LV_PART_MAIN), 0);
+            lv_obj_set_style_bg_opa(r, bg, 0);
+            if (bw > 0) {
+                lv_obj_set_style_border_width(r, bw, 0);
+                lv_obj_set_style_border_color(r, lv_obj_get_style_border_color(o, LV_PART_MAIN), 0);
+                lv_obj_set_style_border_opa(r, bo, 0);
+            }
+        }
+        if (depth < 3) skeleton_copy(o, page, depth + 1);
+    }
+}
+
+static void sheet_prepare(int page) {
+    lv_obj_clean(sheet);
+    skeleton_copy(lv_obj_get_child(tileview, page), lv_obj_get_child(tileview, page), 0);
+    sheet_target = page;
+    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void sheet_hide() {
+    lv_obj_add_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clean(sheet);
+    sheet_target = -1;
+}
+
+static void sheet_x_cb(void *o, int32_t x) { sheet_x = x; lv_obj_set_x((lv_obj_t *)o, x); }
+
+static void sheet_landed(lv_anim_t *a) {
+    if (sheet_x == 0) {   // arrived: show the real page
+        lv_tileview_set_tile_by_index(tileview, sheet_target, 0, LV_ANIM_OFF);
+        set_dots(sheet_target);
+    }
+    sheet_hide();
+}
+
+// Slide the sheet from where it is to x, quicker the less there is to go
+static void sheet_slide_to(int32_t x) {
+    int32_t from = sheet_x;
+    int32_t dist = LV_ABS(x - from);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, sheet);
+    lv_anim_set_exec_cb(&a, sheet_x_cb);
+    lv_anim_set_values(&a, from, x);
+    lv_anim_set_duration(&a, LV_MAX(80, dist * 280 / W));
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, sheet_landed);
+    lv_anim_start(&a);
+}
+
+static bool sheet_moving() { return sheet && sheet_target >= 0; }
+
+void ui_go_page_now(int page) {
+    if (sheet_moving()) { lv_anim_delete(sheet, sheet_x_cb); sheet_hide(); }
+    lv_tileview_set_tile_by_index(tileview, page, 0, LV_ANIM_OFF);
     set_dots(page);
+}
+
+void ui_go_page(int page) {
+    if (!tileview || page < 0 || page >= N_PAGES || sheet_moving()) return;
+    int cur = current_page();
+    if (page == cur) return;
+    if (lv_screen_active() != main_scr) { ui_go_page_now(page); return; }
+    sheet_prepare(page);
+    sheet_from_right = page > cur;
+    sheet_x_cb(sheet, sheet_from_right ? W : -W);
+    sheet_slide_to(0);
+}
+
+// Watches every touch. A drag that is mostly sideways becomes a page swipe: the
+// press on whatever was under the finger is cancelled and the sheet follows it.
+static bool swipe_hook(lv_indev_t *indev, bool down, int x, int y) {
+    enum { IDLE, WATCHING, IGNORING, SWIPING };
+    static int state = IDLE;
+    static int x0, y0, from, lastx, lastx2;
+    static uint32_t lastt, lastt2;
+
+    if (!down) {
+        bool was = state == SWIPING;
+        state = IDLE;
+        if (!was) return false;
+        if (!sheet_moving()) return true;
+        // Let go: finish if it's most of the way, or was flicked that way
+        int32_t sx = sheet_x;
+        int32_t vel = (lastt != lastt2) ? (lastx - lastx2) * 1000 / (int32_t)(lastt - lastt2) : 0;   // px/s
+        bool forward = sheet_from_right;
+        bool done = forward ? (sx < W * 2 / 3 || vel < -W) : (sx > -W * 2 / 3 || vel > W);
+        if (forward && vel > W / 2) done = false;
+        if (!forward && vel < -W / 2) done = false;
+        sheet_slide_to(done ? 0 : (forward ? W : -W));
+        return true;
+    }
+
+    if (state == IDLE) {
+        // A fresh touch. Swipes only on the main pages with nothing open over them.
+        bool ok = tileview && lv_screen_active() == main_scr && !sheet_moving() &&
+                  lv_obj_get_child_count(lv_layer_top()) == 0 && y > BAR_H;
+        state = ok ? WATCHING : IGNORING;
+        x0 = x; y0 = y;
+        return false;
+    }
+    if (state == IGNORING) return false;
+
+    if (state == WATCHING) {
+        int dx = x - x0, dy = y - y0;
+        if (LV_ABS(dy) > px(24) && LV_ABS(dy) > LV_ABS(dx)) { state = IGNORING; return false; }
+        if (LV_ABS(dx) < px(16) || LV_ABS(dx) < 2 * LV_ABS(dy)) return false;
+        from = current_page();
+        // The pages go round: left from the last page comes back to the first
+        int target = (from + (dx < 0 ? 1 : -1) + N_PAGES) % N_PAGES;
+        sheet_from_right = dx < 0;
+        // Take the finger over: whatever was pressed is let go without a click
+        lv_obj_t *pressed = indev->pointer.act_obj;
+        if (pressed) lv_obj_send_event(pressed, LV_EVENT_PRESS_LOST, indev);
+        lv_indev_reset(indev, NULL);
+        sheet_prepare(target);
+        x0 = x;   // the sheet's edge starts at the screen edge
+        state = SWIPING;
+        lastx = lastx2 = x;
+        lastt = lastt2 = lv_tick_get();
+    }
+
+    // Swiping: the sheet's leading edge follows the finger
+    if (!sheet_moving()) { state = IGNORING; return false; }   // the screen was rebuilt
+    bool forward = sheet_from_right;
+    int32_t sx = (forward ? W : -W) + (x - x0);
+    sx = forward ? LV_CLAMP(0, sx, W) : LV_CLAMP(-W, sx, 0);
+    sheet_x_cb(sheet, sx);
+    if (x != lastx) { lastx2 = lastx; lastt2 = lastt; lastx = x; lastt = lv_tick_get(); }
+    return true;
 }
 
 static void build() {
     lv_obj_t *scr = main_scr;
+    if (sheet) lv_anim_delete(sheet, sheet_x_cb);
     lv_obj_clean(scr);
     memset(btns, 0, sizeof(btns));
     memset(tags, 0, sizeof(tags));
@@ -842,7 +1001,19 @@ static void build() {
         page_obj[i] = lv_tileview_add_tile(tileview, i, 0, LV_DIR_HOR);
         lv_obj_remove_flag(page_obj[i], LV_OBJ_FLAG_SCROLLABLE);
     }
-    lv_obj_add_event_cb(tileview, [](lv_event_t *) { set_dots(current_page()); }, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_remove_flag(tileview, LV_OBJ_FLAG_SCROLLABLE);   // swipes are handled by swipe_hook
+
+    // The sliding skeleton, above the pages but under the header bar and page dots
+    sheet = lv_obj_create(scr);
+    lv_obj_remove_style_all(sheet);
+    lv_obj_add_style(sheet, &st_screen, 0);
+    lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);   // solid, so the page under it isn't redrawn
+    lv_obj_set_size(sheet, W, H - BAR_H);
+    lv_obj_set_pos(sheet, W, BAR_H);
+    lv_obj_add_flag(sheet, LV_OBJ_FLAG_CLICKABLE);   // taps while it moves land on nothing
+    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+    sheet_target = -1;
 
     // Header bar
     lv_obj_t *bar = lv_obj_create(scr);
@@ -966,6 +1137,7 @@ void ui_create(int saved_brightness, bool saved_night) {
     pages_init(F->small, F->heading, F->text, F->gear, &panel_font_36, &panel_font_44, W, H);
 
     build();
+    board_set_touch_hook(swipe_hook);
 
     // Brightness overlay, above everything (including settings) but not touchable
     dimmer = lv_obj_create(lv_layer_sys());

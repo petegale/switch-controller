@@ -67,3 +67,7 @@ void units_summary(char *buf, size_t len);
 
 // The text for a circuit's detail card (press and hold a switch).
 void circuit_detail(int circuit, char *buf, size_t len);
+
+// For the telnet "swipetest" and "pagetest" commands
+void ui_go_page_now(int page);
+int ui_current_page();
