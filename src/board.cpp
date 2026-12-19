@@ -281,3 +281,46 @@ void board_init() {
     lv_indev_set_read_cb(touch, touch_read_cb);
     lv_indev_set_long_press_time(touch, 600);   // press and hold a switch for its details
 }
+
+// ---------- clock chip ----------
+// PCF85063 on the same I2C bus, kept running by the CR927 coin cell. Holds UTC.
+
+static const uint8_t RTC_ADDR = 0x51;
+static uint8_t bcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
+static uint8_t to_bcd(uint8_t v) { return (uint8_t)((v / 10) << 4 | (v % 10)); }
+
+uint32_t board_rtc_read() {
+    Wire.beginTransmission(RTC_ADDR);
+    Wire.write(0x04);
+    if (Wire.endTransmission(false) != 0) return 0;
+    if (Wire.requestFrom(RTC_ADDR, (uint8_t)7) != 7) return 0;
+    uint8_t r[7];
+    for (int i = 0; i < 7; i++) r[i] = Wire.read();
+    if (r[0] & 0x80) return 0;   // the clock stopped (no coin cell, or never set): not trustworthy
+    int s = bcd(r[0] & 0x7F), mi = bcd(r[1] & 0x7F), h = bcd(r[2] & 0x3F), d = bcd(r[3] & 0x3F);
+    int mo = bcd(r[5] & 0x1F), y = 2000 + bcd(r[6]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return 0;
+    // Days since 1970 from the date (the inverse of days_to_ymd)
+    int yy = y - (mo <= 2);
+    int era = yy / 400, yoe = yy - era * 400;
+    int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    uint32_t days = era * 146097 + doe - 719468;
+    return days * 86400UL + h * 3600UL + mi * 60UL + s;
+}
+
+void board_rtc_write(uint32_t epoch) {
+    time_t t = epoch;
+    struct tm g;
+    gmtime_r(&t, &g);
+    Wire.beginTransmission(RTC_ADDR);
+    Wire.write(0x04);
+    Wire.write(to_bcd(g.tm_sec));   // also clears the "clock stopped" flag
+    Wire.write(to_bcd(g.tm_min));
+    Wire.write(to_bcd(g.tm_hour));
+    Wire.write(to_bcd(g.tm_mday));
+    Wire.write(g.tm_wday);
+    Wire.write(to_bcd(g.tm_mon + 1));
+    Wire.write(to_bcd(g.tm_year - 100));
+    Wire.endTransmission();
+}

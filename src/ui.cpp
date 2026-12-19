@@ -6,6 +6,7 @@
 #include <lvgl_private.h>   // the touch's pressed object, to cancel it when a swipe starts
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
 
 // Landscape switch panel: a header bar with the title and a settings gear, then
 // up to 4 groups of switches. The groups are laid out automatically from the
@@ -47,7 +48,7 @@ static const Fonts *F = &FONTS_SMALL;
 // ---------- colours ----------
 
 struct Palette {
-    uint32_t bg, bar, off, off_text, on, on_text, label, accent, fault, fault_text, fault_border;
+    uint32_t bg, bar, off, off_text, on, on_text, label, accent, fault, fault_text, fault_border, timer;
 };
 static const Palette DAY = {
     0x0B0F14,   // bg
@@ -61,6 +62,7 @@ static const Palette DAY = {
     0xA93226,   // switch in fault
     0xFFFFFF,   // text on a fault
     0xFF6B5A,   // fault outline
+    0xF2A93B,   // a timer is set: amber outline and tag
 };
 // Night: all red, to keep night vision. On, Off and Fault differ in brightness and
 // pattern too, not just shade, so they can be told apart at a glance and with red-green
@@ -77,6 +79,7 @@ static const Palette NIGHT = {
     0x4A0B08,   // fault: darker than on, with bright stripes
     0xFF8A70,
     0xFF3020,
+    0xE07040,   // timer: orange-red, plain (no stripes)
 };
 
 // ---------- spacing ----------
@@ -112,6 +115,8 @@ static CircuitState st[MAX_CIRCUITS];
 static lv_obj_t *btns[MAX_CIRCUITS];
 static lv_obj_t *tags[MAX_CIRCUITS];   // FAULT / NO SIGNAL label on each switch
 static bool tag_big[MAX_CIRCUITS];     // tag has a line under the name (else a small corner tag)
+static lv_obj_t *timer_tags[MAX_CIRCUITS];   // "TIMER" in the corner while a sunset timer is set
+static bool timer_shown[MAX_CIRCUITS];
 static lv_obj_t *alert_lbl = nullptr;  // warning in the header bar
 static char alert_text[96];
 static lv_obj_t *batt_lbl = nullptr;   // battery reading in the header bar, same place
@@ -134,7 +139,7 @@ static lv_timer_t *setup_timer = nullptr;
 static lv_obj_t *confirm = nullptr;    // "Turn X on?" dialog, when open
 
 // Shared styles, so night mode can recolour everything at once
-static lv_style_t st_screen, st_bar, st_btn, st_btn_on, st_btn_fault, st_btn_offfault, st_tag_fault, st_btn_nosig, st_label, st_card,
+static lv_style_t st_screen, st_bar, st_btn, st_btn_on, st_btn_timer, st_tag_timer, st_btn_fault, st_btn_offfault, st_tag_fault, st_btn_nosig, st_label, st_card,
                   st_slider_main, st_slider_ind, st_knob;
 
 // ---------- palette ----------
@@ -182,6 +187,8 @@ static void apply_palette() {
     lv_style_set_text_color(&st_btn_fault, lv_color_hex(p.fault_text));
     lv_style_set_border_color(&st_btn_fault, lv_color_hex(p.fault_border));
     lv_style_set_border_color(&st_btn_offfault, lv_color_hex(p.fault_border));
+    lv_style_set_border_color(&st_btn_timer, lv_color_hex(p.timer));
+    lv_style_set_bg_color(&st_tag_timer, lv_color_hex(p.timer));
     lv_style_set_text_color(&st_tag_fault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_label, lv_color_hex(p.label));
     lv_style_set_bg_color(&st_card, lv_color_hex(p.bar));
@@ -214,6 +221,15 @@ static void init_styles() {
     lv_style_set_pad_all(&st_btn, px(4));
 
     lv_style_init(&st_btn_on);
+
+    lv_style_init(&st_btn_timer);      // a sunset timer is set: thick outline
+    lv_style_set_border_width(&st_btn_timer, px(4));
+    lv_style_init(&st_tag_timer);      // and a "TIMER" tag in the corner
+    lv_style_set_bg_opa(&st_tag_timer, LV_OPA_COVER);
+    lv_style_set_text_color(&st_tag_timer, lv_color_black());
+    lv_style_set_radius(&st_tag_timer, px(6));
+    lv_style_set_pad_hor(&st_tag_timer, px(6));
+    lv_style_set_pad_ver(&st_tag_timer, px(2));
 
     lv_style_init(&st_btn_fault);
     lv_style_set_border_width(&st_btn_fault, px(3));
@@ -346,18 +362,92 @@ static void switch_event(lv_event_t *e) {
 
 // ---------- detail card (press and hold a switch) ----------
 
+static int sun_idx = -1;   // the circuit whose sunset timer the open card shows
+
 static void close_detail() {
+    sun_idx = -1;
     if (detail_card) { lv_obj_delete_async(detail_card); detail_card = nullptr; }
+}
+
+// The sunset timer section (circuits set up for it, e.g. the anchor light)
+static SunTimerView sun_v;
+static lv_obj_t *sun_on_btn, *sun_off_btn, *sun_on_lbl, *sun_off_lbl, *sun_set_lbl;
+
+static void sun_show() {
+    if (sun_idx < 0) return;
+    SunTimerView fresh;
+    if (sun_timer_get(sun_idx, fresh)) { sun_v.next_on = fresh.next_on; sun_v.next_off = fresh.next_off; }
+    auto hm = [](uint32_t e, char *out) {
+        if (!e) { strcpy(out, "--:--"); return; }
+        time_t t = e; struct tm l; localtime_r(&t, &l); strftime(out, 8, "%H:%M", &l);
+    };
+    char t[8], buf[48];
+    hm(sun_v.next_on, t);
+    snprintf(buf, sizeof(buf), "On at %s", t);
+    lv_label_set_text(lv_obj_get_child(sun_on_btn, 0), buf);
+    snprintf(buf, sizeof(buf), "%d min before sunset", sun_v.before);
+    lv_label_set_text(sun_on_lbl, buf);
+    hm(sun_v.next_off, t);
+    snprintf(buf, sizeof(buf), "Off at %s", t);
+    lv_label_set_text(lv_obj_get_child(sun_off_btn, 0), buf);
+    snprintf(buf, sizeof(buf), "%d min after sunrise", sun_v.after);
+    lv_label_set_text(sun_off_lbl, buf);
+    if (sun_v.use_on) lv_obj_add_state(sun_on_btn, LV_STATE_CHECKED); else lv_obj_remove_state(sun_on_btn, LV_STATE_CHECKED);
+    if (sun_v.use_off) lv_obj_add_state(sun_off_btn, LV_STATE_CHECKED); else lv_obj_remove_state(sun_off_btn, LV_STATE_CHECKED);
+    lv_label_set_text(sun_set_lbl, sun_v.armed ? "Cancel timer" : "Set timer");
+}
+
+static void sun_changed() {
+    if (!sun_v.use_on && !sun_v.use_off) sun_v.armed = false;   // nothing left to do
+    sun_timer_set(sun_idx, sun_v);
+    sun_show();
+}
+
+// One line: [On at 15:32]  30 min before sunset  [-] [+]
+static lv_obj_t *sun_row(lv_obj_t *card, bool on_row, lv_obj_t **lbl) {
+    lv_obj_t *row = lv_obj_create(card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, px(12), 0);
+    lv_obj_t *b = card_button(row, "", px(210), [](lv_event_t *e) {
+        bool on_row = lv_event_get_user_data(e) != nullptr;
+        if (on_row) sun_v.use_on = !sun_v.use_on; else sun_v.use_off = !sun_v.use_off;
+        sun_changed();
+    }, on_row ? (void *)1 : nullptr);
+    lv_obj_add_style(b, &st_btn_on, LV_STATE_CHECKED);
+    lv_obj_set_height(b, px(52));
+    *lbl = lv_label_create(row);
+    lv_obj_set_style_text_font(*lbl, F->light, 0);
+    lv_obj_set_flex_grow(*lbl, 1);
+    static const char *SIGN[] = { "-", "+" };
+    for (int k = 0; k < 2; k++) {
+        lv_obj_t *pm = card_button(row, SIGN[k], px(60), [](lv_event_t *e) {
+            intptr_t u = (intptr_t)lv_event_get_user_data(e);
+            int step = (u & 1) ? 10 : -10;
+            int &m = (u & 2) ? sun_v.before : sun_v.after;
+            m = m + step < 0 ? 0 : m + step > 120 ? 120 : m + step;
+            sun_changed();
+        }, (void *)(intptr_t)(k | (on_row ? 2 : 0)));
+        lv_obj_set_height(pm, px(52));
+    }
+    return b;
 }
 
 static void open_detail(int idx) {
     if (idx < 0 || idx >= cfg.n) return;
     close_detail();
+    sun_idx = -1;
+    bool has_sun = sun_timer_get(idx, sun_v);
     detail_card = make_backdrop();
     lv_obj_add_event_cb(detail_card, [](lv_event_t *e) {
         if (lv_event_get_target(e) == lv_event_get_current_target(e)) close_detail();
     }, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *card = make_card(detail_card, px(600));
+    lv_obj_t *card = make_card(detail_card, px(has_sun ? 720 : 600));
+    // Scrolls if it's ever taller than the screen
+    lv_obj_set_style_max_height(card, H - px(16), 0);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     card_title(card, cfg.c[idx].name);
     static char text[512];
     circuit_detail(idx, text, sizeof(text));
@@ -367,11 +457,38 @@ static void open_detail(int idx) {
     lv_obj_set_style_text_line_space(l, px(4), 0);
     lv_obj_set_width(l, LV_PCT(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+
+    if (has_sun) {
+        lv_obj_t *h = card_title(card, "TIMER");
+        lv_obj_set_style_margin_top(h, px(6), 0);
+        if (!sun_v.ready) {
+            lv_obj_t *n = lv_label_create(card);
+            lv_label_set_text(n, "Needs the time and the boat's position from the chartplotter once. "
+                                 "Both are kept after that, with the instruments off.");
+            lv_obj_set_style_text_font(n, F->light, 0);
+            lv_obj_set_width(n, LV_PCT(100));
+            lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
+        } else {
+            sun_idx = idx;
+            sun_on_btn = sun_row(card, true, &sun_on_lbl);
+            sun_off_btn = sun_row(card, false, &sun_off_lbl);
+        }
+    }
+
     lv_obj_t *row = lv_obj_create(card);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_align(row, sun_idx >= 0 ? LV_FLEX_ALIGN_SPACE_BETWEEN : LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    if (sun_idx >= 0) {
+        lv_obj_t *set = card_button(row, "", px(260), [](lv_event_t *) {
+            sun_v.armed = !sun_v.armed;
+            if (sun_v.armed && !sun_v.use_on && !sun_v.use_off) sun_v.use_on = sun_v.use_off = true;
+            sun_changed();
+        }, NULL);
+        sun_set_lbl = lv_obj_get_child(set, 0);
+        sun_show();
+    }
     card_button(row, "Close", px(220), [](lv_event_t *) { close_detail(); }, NULL);
 }
 
@@ -381,6 +498,7 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &st_btn, 0);
     lv_obj_add_style(btn, &st_btn_on, LV_STATE_CHECKED);
+    lv_obj_add_style(btn, &st_btn_timer, LV_STATE_USER_4);   // before the fault styles, so their outline wins
     lv_obj_add_style(btn, &st_btn_fault, LV_STATE_USER_1);
     lv_obj_add_style(btn, &st_btn_offfault, LV_STATE_USER_2);
     lv_obj_add_style(btn, &st_btn_nosig, LV_STATE_USER_3);   // no signal / duplicate: not LV_STATE_DISABLED, so press and hold still works
@@ -429,6 +547,17 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
     }
     lv_obj_add_flag(tag, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+
+    // "TIMER" in the top left corner while a sunset timer is set
+    lv_obj_t *tt = lv_label_create(btn);
+    lv_obj_add_style(tt, &st_tag_timer, 0);
+    lv_obj_add_flag(tt, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_style_text_font(tt, F->small, 0);
+    lv_label_set_text(tt, LV_SYMBOL_LOOP " TIMER");
+    lv_obj_align(tt, LV_ALIGN_TOP_LEFT, px(4), px(4));
+    lv_obj_add_flag(tt, LV_OBJ_FLAG_HIDDEN);
+    timer_tags[idx] = tt;
+    timer_shown[idx] = false;
 
     lv_obj_add_event_cb(btn, switch_event, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)idx);
     lv_obj_add_event_cb(btn, [](lv_event_t *e) {
@@ -988,6 +1117,7 @@ static void build() {
     lv_obj_clean(scr);
     memset(btns, 0, sizeof(btns));
     memset(tags, 0, sizeof(tags));
+    memset(timer_tags, 0, sizeof(timer_tags));
     memset(dots, 0, sizeof(dots));
 
     // Pages, side by side: swipe between them. Each fills the screen, under the header bar.
@@ -1110,8 +1240,21 @@ void ui_set_test_data(bool on) {
 
 // Call twice a second: live values on the pages, and back to the switches after
 // two minutes untouched on another page or a chart.
+// Show or hide the timer outline and tag on each switch
+static void show_timers() {
+    for (int i = 0; i < cfg.n; i++) {
+        if (!btns[i] || !timer_tags[i]) continue;
+        bool on = sun_timer_armed(i);
+        if (on == timer_shown[i]) continue;
+        timer_shown[i] = on;
+        if (on) { lv_obj_add_state(btns[i], LV_STATE_USER_4); lv_obj_remove_flag(timer_tags[i], LV_OBJ_FLAG_HIDDEN); }
+        else    { lv_obj_remove_state(btns[i], LV_STATE_USER_4); lv_obj_add_flag(timer_tags[i], LV_OBJ_FLAG_HIDDEN); }
+    }
+}
+
 void ui_tick() {
     pages_refresh();
+    show_timers();
     if (lv_display_get_inactive_time(NULL) < 120000) return;
     if (chart_is_open()) chart_close();
     if (current_page() != 0) ui_go_page(0);

@@ -26,3 +26,8 @@ void board_perf_report();
 // (a page swipe), so LVGL sees no touch
 typedef bool (*board_touch_hook_t)(lv_indev_t *indev, bool down, int x, int y);
 void board_set_touch_hook(board_touch_hook_t hook);
+
+// The board's clock chip (kept running by its coin cell): UTC seconds, or 0 if it has
+// stopped or was never set
+uint32_t board_rtc_read();
+void board_rtc_write(uint32_t epoch);

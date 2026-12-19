@@ -105,6 +105,7 @@ bool config_from_json(const char *json, size_t len, PanelCfg &out, char *err, si
         k.group = group;
         k.bulb = v["bulb"] | false;
         k.confirm = v["confirm"] | false;
+        k.sun_timer = v["suntimer"] | false;
         int timer = v["timer"] | 0;
         if (timer < 0 || timer > 1440) { snprintf(err, errlen, "%s: timer must be 0-1440 minutes", who); return false; }
         k.timer_min = timer;
@@ -139,6 +140,7 @@ void config_to_json(const PanelCfg &c, JsonObject obj) {
         o["group"] = k.group;
         o["timer"] = k.timer_min;
         o["confirm"] = k.confirm;
+        o["suntimer"] = k.sun_timer;
         add_refs(o["off"].to<JsonArray>(), k.off, k.n_off);
         add_refs(o["with"].to<JsonArray>(), k.with, k.n_with);
     }

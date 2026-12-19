@@ -1,5 +1,6 @@
 #include "history.h"
 #include "net.h"
+#include "board.h"
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <math.h>
@@ -122,6 +123,8 @@ void hist_set_time(uint32_t epoch, const char *from) {
     Log.printf("Time from %s: %lu%s\n", from, (unsigned long)epoch, first ? "" : " (corrected)");
     timeBase = epoch;
     timeBaseAt = millis();
+    // Keep the board's clock chip right, so the time survives a power cut with no instruments
+    if (strcmp(from, "the clock chip")) board_rtc_write(epoch);
     if (first) place_pending();
     if (first && demoOn) hist_demo(true);   // remake the test history around the real time
 }

@@ -1,4 +1,5 @@
 #include "web.h"
+#include "panel_config.h"
 #include "net.h"
 #include "web_page.h"
 #include "history.h"
@@ -88,6 +89,18 @@ void web_init(Preferences &prefs) {
         if (ok && d["test"].is<bool>()) panel_set_test(d["test"] | false);
         if (ok) server.send(200, "application/json", "{\"ok\":true}");
         else send_error(400, err);
+    });
+    server.on("/api/draw-reset", HTTP_POST, [] {
+        touch();
+        JsonDocument d;
+        if (deserializeJson(d, server.arg("plain"))) { send_error(400, "Bad request"); return; }
+        if (d["all"] | false) panel_reset_draw(-1);
+        else {
+            int i = config_find(d["unit"] | 0, d["ch"] | 0);
+            if (i < 0) { send_error(400, "No such circuit"); return; }
+            panel_reset_draw(i);
+        }
+        server.send(200, "application/json", "{\"ok\":true}");
     });
     // The phone or laptop's clock, sent when the page opens (as VictronConnect does)
     server.on("/api/time", HTTP_POST, [] {

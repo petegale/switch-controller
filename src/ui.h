@@ -1,5 +1,6 @@
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 
 // What a switch shows
 enum CircuitState {
@@ -71,3 +72,15 @@ void circuit_detail(int circuit, char *buf, size_t len);
 // For the telnet "swipetest" and "pagetest" commands
 void ui_go_page_now(int page);
 int ui_current_page();
+
+// The sunset timer on a circuit's detail card (circuits with sun_timer set up)
+struct SunTimerView {
+    bool ready;                  // the time and a position are known
+    bool armed;                  // set: runs every night until cancelled
+    bool use_on, use_off;        // switch on before sunset, off after sunrise
+    int before, after;           // minutes before sunset, after sunrise
+    uint32_t next_on, next_off;  // UTC seconds of the next of each (when ready)
+};
+bool sun_timer_get(int circuit, SunTimerView &v);   // false if the circuit has no sunset timer
+void sun_timer_set(int circuit, const SunTimerView &v);
+bool sun_timer_armed(int circuit);                  // set and the circuit still has the timer

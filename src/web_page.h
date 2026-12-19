@@ -65,6 +65,12 @@ then tap Show next to Instant Readout details and copy the encryption key here.<
 <label><input type=checkbox class=bshow value=8> watts</label>
 <label><input type=checkbox class=bshow value=16> time left</label></p>
 
+<h2>What each circuit draws</h2>
+<p class=muted>Learned from the battery monitor each time a circuit switches on or off, when nothing else switches at the same moment.
+Circuits that vary, like a fridge, settle on an average over time. Reset a circuit after changing what's on it.</p>
+<div id=draws class=muted>Needs the battery monitor.</div>
+<p><button id=drawall>Reset all</button></p>
+
 <h2>Your Wi-Fi</h2>
 <p class=muted>Join your home or boat Wi-Fi. The screen stays on it, and next time you open setup it shows a code
 for this page on your Wi-Fi, so your phone or laptop keeps its internet. It's also used for updates.</p>
@@ -86,7 +92,7 @@ Nothing made up is saved. It stays on after a restart until you turn it off here
 <div class=bar><span id=msg class=muted></span><button id=save class=primary>Save</button></div>
 </main>
 <script>
-let cfg=null,units=[],dirty=false,open={};
+let cfg=null,units=[],dirty=false,open={},drawsSeen='';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=(u,c)=>u+'.'+c;
@@ -98,11 +104,11 @@ function msg(t,cls){$('msg').textContent=t;$('msg').className=cls||'muted'}
 function mark(){dirty=true;msg('Not saved yet')}
 function unitList(){const s=new Set(units.map(u=>u.id));cfg.circuits.forEach(k=>s.add(k.unit));return[...s].sort((a,b)=>a-b)}
 function nch(id){const u=unitInfo(id);let n=Math.max(8,u?u.ch.length:0);cfg.circuits.forEach(k=>{if(k.unit==id)n=Math.max(n,k.ch)});return n}
-const ruleCount=k=>k.off.length+k.with.length+(k.timer?1:0)+(k.confirm?1:0);
+const ruleCount=k=>k.off.length+k.with.length+(k.timer?1:0)+(k.confirm?1:0)+(k.suntimer?1:0);
 
 async function load(){
   fetch('/api/time',{method:'POST',body:JSON.stringify({t:Math.floor(Date.now()/1000)})}).catch(()=>{});
-  try{const r=await fetch('/api/state');const s=await r.json();cfg=s.config;units=s.units;renderAll();bmvLive(s.bmv,s.test);wifiLive(s.wifi);msg('')}
+  try{const r=await fetch('/api/state');const s=await r.json();cfg=s.config;units=s.units;renderAll();bmvLive(s.bmv,s.test);wifiLive(s.wifi);renderDraws(s.draws||[],s.bmv.set);msg('')}
   catch(e){msg('Could not reach the screen. Is this phone on its Wi-Fi?','err')}
 }
 function renderAll(){$('title').value=cfg.title;renderGroups();renderUnits();renderOrder()}
@@ -116,6 +122,19 @@ function renderGroups(){
   $('addg').disabled=cfg.groups.length>=4;
 }
 function groupOptions(k){return cfg.groups.map((g,i)=>`<option value=${i} ${k&&k.group==i?'selected':''}>${esc(g)}</option>`).join('')}
+
+function renderDraws(list,bmvSet){
+  const j=JSON.stringify(list)+bmvSet;if(j==drawsSeen)return;drawsSeen=j;
+  if(!bmvSet){$('draws').innerHTML='Needs the battery monitor.';return}
+  const name=c=>{const k=cfg.circuits.find(k=>key(k.unit,k.ch)==c);return k?esc(k.name):c};
+  $('draws').innerHTML='<table>'+list.map(d=>`<tr><td>${name(d.c)}</td><td>${!d.n?'not measured yet':
+    d.varies?`${d.lo.toFixed(1)} to ${d.hi.toFixed(1)} A, average ${d.avg.toFixed(1)} A`:`about ${d.avg.toFixed(1)} A`}</td>
+    <td class=muted>${d.n?d.n+' reading'+(d.n==1?'':'s'):''}</td><td>${d.n?`<button data-dreset="${d.c}">Reset</button>`:''}</td></tr>`).join('')+'</table>';
+}
+async function drawReset(o){
+  try{const r=await fetch('/api/draw-reset',{method:'POST',body:JSON.stringify(o)});if(!r.ok)throw 0;drawsSeen='';poll()}
+  catch(e){msg('Could not reset it','err')}
+}
 
 function renderUnits(){
   const ids=unitList();
@@ -148,6 +167,7 @@ function rulesHtml(k){
   <p><b>These follow ${esc(k.name)}, on and off</b><br>${list('with')}</p>
   <p><label>Switch ${esc(k.name)} off after <input type=number min=0 max=1440 data-timer="${kk}" value="${k.timer||0}" style="width:5em"> minutes (0 = never)</label></p>
   <p><label><input type=checkbox data-confirm="${kk}" ${k.confirm?'checked':''}> Ask before switching from the screen</label></p>
+  <p><label><input type=checkbox data-suntimer="${kk}" ${k.suntimer?'checked':''}> Sunset timer: on before sunset, off after sunrise (set it on the screen: press and hold ${esc(k.name)})</label></p>
   <p class=muted>Rules run on the screen: if it's off, they don't.</p></div>`;
 }
 
@@ -210,7 +230,7 @@ function live(){
 async function poll(){
   try{
     const s=await(await fetch('/api/state')).json();
-    const before=unitList().join();units=s.units;bmvLive(s.bmv,s.test);wifiLive(s.wifi);
+    const before=unitList().join();units=s.units;bmvLive(s.bmv,s.test);wifiLive(s.wifi);renderDraws(s.draws||[],s.bmv.set);
     if(unitList().join()!=before){if(dirty)msg('Another switch unit was found. Save, then reload the page to see it.');else{cfg=s.config;renderAll()}}
     else live();
   }catch(e){msg('Lost contact with the screen. Is this phone still on its Wi-Fi?','err')}
@@ -228,7 +248,7 @@ function setName(kk,name){
   if(name&&i<0){
     if(!cfg.groups.length){msg('Add a group first','err');document.querySelector(`[data-name="${kk}"]`).value='';return}
     if(cfg.circuits.length>=32){msg('At most 32 circuits','err');return}
-    cfg.circuits.push({name,bulb:false,unit:u,ch:c,group:0,timer:0,confirm:false,off:[],with:[]});
+    cfg.circuits.push({name,bulb:false,unit:u,ch:c,group:0,timer:0,confirm:false,suntimer:false,off:[],with:[]});
   }else if(name){cfg.circuits[i].name=name}
   else if(i>=0){
     cfg.circuits.splice(i,1);delete open[kk];
@@ -275,6 +295,7 @@ document.addEventListener('change',e=>{
     else k[d.rule]=l.filter(r=>r!=t.value);mark()}
   else if(d.timer!=null){const v=Math.max(0,Math.min(1440,parseInt(t.value)||0));t.value=v;circ(d.timer).timer=v;mark()}
   else if(d.confirm!=null){circ(d.confirm).confirm=t.checked;mark()}
+  else if(d.suntimer!=null){circ(d.suntimer).suntimer=t.checked;renderOrder();mark()}
   else if(t.id=='ul'&&t.files[0]){const f=new FileReader();f.onload=()=>{
     try{const c=JSON.parse(f.result);if(!Array.isArray(c.groups)||!Array.isArray(c.circuits))throw 0;
       c.circuits.forEach(k=>{k.off=k.off||[];k.with=k.with||[];k.timer=k.timer||0});
@@ -291,6 +312,8 @@ document.addEventListener('click',e=>{
     if(cfg.circuits.some(k=>k.group==i)){msg('Move or hide its circuits first','err');return}
     cfg.groups.splice(i,1);cfg.circuits.forEach(k=>{if(k.group>i)k.group--});renderAll();mark()}
   else if(d.rules!=null){open[d.rules]=!open[d.rules];renderUnits()}
+  else if(d.dreset!=null){const [u,c]=d.dreset.split('.');drawReset({unit:+u,ch:+c})}
+  else if(t.id=='drawall'){if(confirm('Forget what every circuit draws?'))drawReset({all:true})}
   else if(d.oup!=null){moveCircuit(+d.oup,-1);renderOrder();mark()}
   else if(d.odn!=null){moveCircuit(+d.odn,1);renderOrder();mark()}
   else if(t.id=='dl'){cfg.title=$('title').value.trim();

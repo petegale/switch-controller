@@ -25,6 +25,7 @@ struct CircuitCfg {
     // Rules
     uint16_t timer_min;          // switch off after this many minutes on (0 = never)
     bool confirm;                // ask before switching from the screen
+    bool sun_timer;              // a sunset-to-sunrise timer on its detail card (the anchor light)
     uint8_t n_off, n_with;
     CircuitRef off[MAX_LINKS];   // switched off when this comes on
     CircuitRef with[MAX_LINKS];  // follow this one, on and off
