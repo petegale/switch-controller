@@ -66,21 +66,33 @@ const char *setup_url();
 const char *setup_home_wifi();   // your Wi-Fi's name if the page is served on it, else nullptr
 void units_summary(char *buf, size_t len);
 
-// The text for a circuit's detail card (press and hold a switch).
-void circuit_detail(int circuit, char *buf, size_t len);
+// What a circuit's detail card says (press and hold a switch), most important first.
+struct CircuitDetail {
+    char state[64];    // "On for 5 min", "Lost power 3 min ago"
+    bool problem;      // show the state in red, and where the circuit is
+    char text[160];    // what to check, or when it switches off
+    char where[32];    // "Unit 2, channel 3"
+};
+void circuit_detail(int circuit, CircuitDetail &d);
+
+// Resetting a fault from the detail card
+enum FaultReset {
+    FAULT_NONE,         // nothing to reset
+    FAULT_CLEAR,        // off, still marked: just clear the mark
+    FAULT_SWITCH_OFF,   // on with no output: switch it off, then clear
+};
+FaultReset fault_reset_kind(int circuit);
+void fault_reset(int circuit);
 
 // For the telnet "swipetest" and "pagetest" commands
 void ui_go_page_now(int page);
 int ui_current_page();
 
-// The sunset timer on a circuit's detail card (circuits with sun_timer set up)
-struct SunTimerView {
-    bool ready;                  // the time and a position are known
-    bool armed;                  // set: runs every night until cancelled
-    bool use_on, use_off;        // switch on before sunset, off after sunrise
-    int before, after;           // minutes before sunset, after sunrise
-    uint32_t next_on, next_off;  // UTC seconds of the next of each (when ready)
+// "Turn off 30 mins after sunrise" on a circuit's detail card (circuits set up for it)
+struct SunOff {
+    bool ticked;
+    uint32_t next;   // UTC seconds of the next one; 0 until the time and a position are known
 };
-bool sun_timer_get(int circuit, SunTimerView &v);   // false if the circuit has no sunset timer
-void sun_timer_set(int circuit, const SunTimerView &v);
-bool sun_timer_armed(int circuit);                  // set and the circuit still has the timer
+bool sun_off_get(int circuit, SunOff &v);   // false if the circuit isn't set up for it
+void sun_off_set(int circuit, bool ticked);
+uint32_t sun_goes_off(int circuit);         // when it will go off, also if it follows one that will; 0 if it won't

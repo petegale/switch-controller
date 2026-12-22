@@ -33,10 +33,18 @@ Flashing keeps the circuit layout. It resets brightness, night mode and the Wi-F
 | Green | On | switches off |
 | Dark | Off | switches on |
 | Red, with ⚠ FAULT | switched on, but the output isn't live: fuse blown, no supply or relay failed | switches off |
+| Dark with a red outline, ⚠ FAULT | off now, but it faulted when last on | switches on |
 | Greyed out, NO SIGNAL | its switch unit hasn't been heard for 10 seconds | does nothing |
 
 For the first 10 seconds after start-up, switches show Off while the units are heard for the first time.
 After a tap, the switch shows the new state for 1.5 seconds while the unit catches up.
+
+Press and hold a switch for its card: its state, any fault and what to check.
+
+A circuit can be set up to turn off 30 minutes after sunrise (for an anchor light). Turn it on by hand. While it's on, a tag shows when it goes off, such as **OFF 08:02**. To leave it on, untick **Turn off 30 mins after sunrise** on its card. It needs the time and position from the chartplotter once, then works with the instruments off.
+
+To clear a fault, press and hold the switch and tap **Reset fault**. If the circuit is still on, the button is **Switch off**, which clears the fault too.
+The mark also clears by itself when the circuit next comes on properly. If the cause isn't fixed, the fault comes back when you switch it on.
 
 ## Settings
 The gear icon in the header opens settings: brightness, night mode and **Set up circuits**.
@@ -49,27 +57,19 @@ Everything about the circuits is set from a phone, with no laptop or reflashing:
 1. Tap the gear, then **Set up circuits**. The screen turns its Wi-Fi on and shows two QR codes.
 2. Scan the first to join the screen's Wi-Fi network ("Switch panel" and 4 characters). The password is shown under it.
 3. Scan the second to open the setup page, http://192.168.4.1.
-4. Make the changes and press **Save**. The screen updates straight away.
-5. Tap **Done** on the screen. Wi-Fi turns off again. It also turns itself off after 15 minutes without the page being used.
+4. Make the changes. They're saved when you leave each page.
+5. Tap the **X** on the screen. Wi-Fi turns off again. It also turns itself off after 15 minutes without the page being used.
 
-The setup page has:
-- **Title** shown in the header.
-- **Groups:** up to 4, named and in order. A group with no circuits isn't shown.
-- **Switch units:** every unit heard on the bus, with its channels. For each channel:
-  - **Now:** its state, live.
-  - **Sensed:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault. This is saved on the switch unit itself and changes at once. It needs the switch unit firmware with saved sensing (PGN 61184); with older firmware the box stays greyed out.
-  - **Name:** a channel with a name is shown on the screen; leave it empty to hide the channel.
-  - **Group** and **Bulb** (a lightbulb on the switch).
-  - **Rules** for the channel, below.
-- **Order on screen:** the order of the switches within each group.
-- **Backup:** download the layout as a file, or load one. Useful when replacing a screen.
+The setup page lists the circuits as the screen shows them: lights, then everything else, with arrows to change the order. Tap a circuit to change it:
+- **Name** and whether it's a light. Lights get a lightbulb and are kept together.
+- **Test** turns it on for 3 seconds without running its rules, to check what's wired to it. It's off for circuits that ask before switching.
+- **Check for faults:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault. This is saved on the switch unit itself. It needs the switch unit firmware with saved sensing (PGN 61184); with older firmware it isn't shown.
+- **Rules**, below. They're listed on every circuit they involve.
+- **Remove from the screen.**
 
-The screen lays the groups out by itself:
-- Groups go into up to 4 columns, in their order, with one or more groups stacked in a column. Each group's switches fill a grid inside its column.
-- Every arrangement is tried. The one with the fewest columns wins, as long as its smallest button is within 10% of the biggest possible.
-- Each column gets the width its names need. Spare width goes to columns of bulb groups, so their tiles are bigger.
-- Groups whose circuits all have a bulb get tiles with the bulb above the name, if there's room.
-- With too many circuits for every name to fit, it keeps the buttons big enough to tap and shortens long names with "...".
+**Add a circuit** lists the channels not in use. **Battery monitor**, **Your Wi-Fi** and **More** (title, test data and backup) are below that. A backup is useful when replacing a screen.
+
+The screen lays the switches out by itself: lights in one block with the bulb above the name, everything else in another. With too many circuits for every name to fit, long names are shortened with "...".
 
 The layout is saved in the screen's flash (`/panel.json`). Until one is saved, the screen uses the defaults in `src/circuits.h`.
 
@@ -103,7 +103,8 @@ The fonts only have plain letters, numbers and punctuation (and the lightbulb), 
 - `src/circuits.h`: the default layout
 - `src/web.cpp` and `src/web_page.h`: the Wi-Fi access point and the setup page
 - `src/unit_msg.h`: the settings message shared with the switch units (PGN 61184)
-- `src/panel_font_*.c`: Montserrat with the lightbulb added, sizes 24, 28 and 36 (4.3B) and 30, 36 and 44 (5B)
+- `src/panel_font_*.c`: Montserrat Medium, and SemiBold (`bold`) for switch names and tags
+- `src/waves.cpp`: the faint wave lines behind the pages
 - `src/board.cpp`: screen, touch and backlight set-up. Both boards share pins; only the screen size and timings differ.
 - `src/n2k_twai.cpp`: the CAN driver, shared with the switch unit firmware
 

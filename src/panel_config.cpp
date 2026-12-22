@@ -22,8 +22,6 @@ static void copy_name(char *dst, const char *src) {
 static void set_defaults(PanelCfg &c) {
     memset(&c, 0, sizeof(c));
     copy_name(c.title, DEFAULT_TITLE);
-    c.n_groups = sizeof(DEFAULT_GROUPS) / sizeof(DEFAULT_GROUPS[0]);
-    for (int g = 0; g < c.n_groups; g++) copy_name(c.groups[g], DEFAULT_GROUPS[g]);
     c.n = sizeof(DEFAULT_CIRCUITS) / sizeof(DEFAULT_CIRCUITS[0]);
     for (int i = 0; i < c.n; i++) {
         const DefaultCircuit &d = DEFAULT_CIRCUITS[i];
@@ -31,7 +29,6 @@ static void set_defaults(PanelCfg &c) {
         c.c[i].bulb = d.bulb;
         c.c[i].unit = d.unit;
         c.c[i].ch = d.channel;
-        c.c[i].group = d.group;
     }
 }
 
@@ -73,27 +70,19 @@ bool config_from_json(const char *json, size_t len, PanelCfg &out, char *err, si
     memset(&c, 0, sizeof(c));
     copy_name(c.title, doc["title"] | "");
 
-    JsonArrayConst groups = doc["groups"];
-    if (groups.size() > MAX_GROUPS) { snprintf(err, errlen, "At most %d groups", MAX_GROUPS); return false; }
-    for (JsonVariantConst g : groups) {
-        copy_name(c.groups[c.n_groups], g | "");
-        if (!c.groups[c.n_groups][0]) { snprintf(err, errlen, "Group %d has no name", c.n_groups + 1); return false; }
-        c.n_groups++;
-    }
-
     JsonArrayConst circuits = doc["circuits"];
     if (circuits.size() > MAX_CIRCUITS) { snprintf(err, errlen, "At most %d circuits", MAX_CIRCUITS); return false; }
-    if (circuits.size() && !c.n_groups) { snprintf(err, errlen, "Add a group first"); return false; }
+    // Layouts saved before groups were dropped: keep the order the screen showed them in
+    static uint8_t old_group[MAX_CIRCUITS];
     for (JsonVariantConst v : circuits) {
         CircuitCfg &k = c.c[c.n];
         copy_name(k.name, v["name"] | "");
-        int unit = v["unit"] | -1, ch = v["ch"] | -1, group = v["group"] | -1;
+        int unit = v["unit"] | -1, ch = v["ch"] | -1;
         char who[NAME_LEN + 16];
         snprintf(who, sizeof(who), "%s", k.name[0] ? k.name : "A circuit");
         if (!k.name[0]) { snprintf(err, errlen, "Circuit %d has no name", c.n + 1); return false; }
         if (unit < 0 || unit > 252) { snprintf(err, errlen, "%s: unit must be 0-252", who); return false; }
         if (ch < 1 || ch > 28) { snprintf(err, errlen, "%s: channel must be 1-28", who); return false; }
-        if (group < 0 || group >= c.n_groups) { snprintf(err, errlen, "%s: no such group", who); return false; }
         for (int j = 0; j < c.n; j++) {
             if (c.c[j].unit == unit && c.c[j].ch == ch) {
                 snprintf(err, errlen, "%s and %s are both unit %d channel %d", c.c[j].name, k.name, unit, ch);
@@ -102,10 +91,10 @@ bool config_from_json(const char *json, size_t len, PanelCfg &out, char *err, si
         }
         k.unit = unit;
         k.ch = ch;
-        k.group = group;
+        old_group[c.n] = v["group"] | 0;
         k.bulb = v["bulb"] | false;
         k.confirm = v["confirm"] | false;
-        k.sun_timer = v["suntimer"] | false;
+        k.sun_off = v["suntimer"] | false;
         int timer = v["timer"] | 0;
         if (timer < 0 || timer > 1440) { snprintf(err, errlen, "%s: timer must be 0-1440 minutes", who); return false; }
         k.timer_min = timer;
@@ -113,7 +102,45 @@ bool config_from_json(const char *json, size_t len, PanelCfg &out, char *err, si
         if (!parse_refs(v["with"], k.with, k.n_with, who, err, errlen)) return false;
         c.n++;
     }
+    for (int i = 1; i < c.n; i++) {   // stable sort by the old group
+        for (int j = i; j > 0 && old_group[j - 1] > old_group[j]; j--) {
+            CircuitCfg t = c.c[j]; c.c[j] = c.c[j - 1]; c.c[j - 1] = t;
+            uint8_t g = old_group[j]; old_group[j] = old_group[j - 1]; old_group[j - 1] = g;
+        }
+    }
     out = c;
+    return true;
+}
+
+// Follows each circuit coming on through everything the rules would then switch.
+// The setup page does the same check (conflict() in web_page.h).
+bool config_rules_ok(const PanelCfg &c, char *err, size_t errlen) {
+    auto find = [&](CircuitRef r) {
+        for (int i = 0; i < c.n; i++) if (make_ref(c.c[i].unit, c.c[i].ch) == r) return i;
+        return -1;
+    };
+    for (int start = 0; start < c.n; start++) {
+        int8_t want[MAX_CIRCUITS] = {};   // 1 = turned on, -1 = turned off
+        uint8_t queue[MAX_CIRCUITS];
+        int head = 0, tail = 0, clash = -1;
+        auto set = [&](int i, int8_t v) {
+            if (i < 0 || want[i] == v) return;
+            if (want[i]) { clash = i; return; }
+            want[i] = v;
+            queue[tail++] = i;
+        };
+        set(start, 1);
+        while (head < tail && clash < 0) {
+            int i = queue[head++];
+            const CircuitCfg &k = c.c[i];
+            if (want[i] > 0) for (int j = 0; j < k.n_off && clash < 0; j++) set(find(k.off[j]), -1);
+            for (int j = 0; j < k.n_with && clash < 0; j++) set(find(k.with[j]), want[i]);
+        }
+        if (clash < 0) continue;
+        if (clash == start) snprintf(err, errlen, "When %s comes on, the rules would turn it straight off again", c.c[start].name);
+        else snprintf(err, errlen, "When %s comes on, the rules would turn %s both on and off", c.c[start].name, c.c[clash].name);
+        return false;
+    }
     return true;
 }
 
@@ -127,8 +154,6 @@ static void add_refs(JsonArray arr, const CircuitRef *r, int n) {
 
 void config_to_json(const PanelCfg &c, JsonObject obj) {
     obj["title"] = c.title;
-    JsonArray groups = obj["groups"].to<JsonArray>();
-    for (int g = 0; g < c.n_groups; g++) groups.add(c.groups[g]);
     JsonArray circuits = obj["circuits"].to<JsonArray>();
     for (int i = 0; i < c.n; i++) {
         const CircuitCfg &k = c.c[i];
@@ -137,10 +162,9 @@ void config_to_json(const PanelCfg &c, JsonObject obj) {
         o["bulb"] = k.bulb;
         o["unit"] = k.unit;
         o["ch"] = k.ch;
-        o["group"] = k.group;
         o["timer"] = k.timer_min;
         o["confirm"] = k.confirm;
-        o["suntimer"] = k.sun_timer;
+        o["suntimer"] = k.sun_off;
         add_refs(o["off"].to<JsonArray>(), k.off, k.n_off);
         add_refs(o["with"].to<JsonArray>(), k.with, k.n_with);
     }
@@ -177,11 +201,11 @@ void config_load() {
     bool any = LittleFS.exists(CONFIG_FILE) || LittleFS.exists(CONFIG_BAK);
     if (!any) { Log.println("No saved layout: using the default"); return; }
     if (load_file(CONFIG_FILE)) {
-        Log.printf("Layout loaded: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+        Log.printf("Layout loaded: %u circuits\n", cfg.n);
         return;
     }
     if (load_file(CONFIG_BAK)) {
-        Log.printf("Layout loaded from the backup: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+        Log.printf("Layout loaded from the backup: %u circuits\n", cfg.n);
         return;
     }
     Log.println("Saved layout lost: using the default");

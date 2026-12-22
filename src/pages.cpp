@@ -13,7 +13,7 @@ static int px(int v) { return (v * H + 240) / 480; }
 
 // Page colours, from the switch panel's palette
 static bool night = false;
-static uint32_t c_bg, c_panel, c_text, c_label, c_on, c_alert;
+static uint32_t c_bg, c_card, c_panel, c_line, c_text, c_label, c_on, c_on_text, c_alert;
 
 // ===================================================================== pages
 
@@ -25,6 +25,7 @@ static TankCol tc[MAX_TANKS];
 static lv_obj_t *tanks_page = nullptr, *tanks_msg = nullptr;
 static int tanks_shown = -1;
 static int page_top = 0;
+static int M = 28, M_BOT = 40, G = 21;   // margins and gap, from the switch panel
 
 void pages_init(const lv_font_t *small, const lv_font_t *heading, const lv_font_t *text,
                 const lv_font_t *big, const lv_font_t *value_s, const lv_font_t *value_l, int w, int h) {
@@ -34,8 +35,9 @@ void pages_init(const lv_font_t *small, const lv_font_t *heading, const lv_font_
 
 static void restyle();
 
-void pages_palette(bool n, uint32_t bg, uint32_t panel, uint32_t text, uint32_t label, uint32_t on, uint32_t alert) {
-    night = n; c_bg = bg; c_panel = panel; c_text = text; c_label = label; c_on = on; c_alert = alert;
+void pages_palette(bool n, uint32_t bg, uint32_t card, uint32_t panel, uint32_t line, uint32_t text,
+                   uint32_t label, uint32_t on, uint32_t on_text, uint32_t alert) {
+    night = n; c_bg = bg; c_card = card; c_panel = panel; c_line = line; c_on_text = on_text; c_text = text; c_label = label; c_on = on; c_alert = alert;
     restyle();
 }
 
@@ -80,8 +82,9 @@ static void make_btile(BTile &t, lv_obj_t *p, const char *cap, const lv_font_t *
     t.box = lv_obj_create(p);
     lv_obj_remove_style_all(t.box);
     lv_obj_set_style_bg_opa(t.box, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(t.box, px(12), 0);
+    lv_obj_set_style_radius(t.box, px(8), 0);
     lv_obj_set_style_clip_corner(t.box, true, 0);
+    lv_obj_set_style_border_width(t.box, 1, 0);
     lv_obj_remove_flag(t.box, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(t.box, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(t.box, open_metric, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)metric);
@@ -114,10 +117,10 @@ static void build_battery(lv_obj_t *p, int top) {
     b_alarm = lv_obj_create(p);
     lv_obj_remove_style_all(b_alarm);
     lv_obj_set_style_bg_opa(b_alarm, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(b_alarm, px(12), 0);
+    lv_obj_set_style_radius(b_alarm, px(8), 0);
     lv_obj_remove_flag(b_alarm, LV_OBJ_FLAG_SCROLLABLE);
     b_alarm_lbl = lv_label_create(b_alarm);
-    lv_obj_set_style_text_font(b_alarm_lbl, f_text, 0);
+    lv_obj_set_style_text_font(b_alarm_lbl, f_big, 0);   // this one has the warning triangle
     lv_obj_center(b_alarm_lbl);
     lv_obj_add_flag(b_alarm, LV_OBJ_FLAG_HIDDEN);
 
@@ -126,7 +129,7 @@ static void build_battery(lv_obj_t *p, int top) {
     // Voltage and current share one panel; each is its own tap target, lit when pressed
     b_left = plain(p);
     lv_obj_set_style_bg_opa(b_left, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(b_left, px(12), 0);
+    lv_obj_set_style_radius(b_left, px(8), 0);
     lv_obj_set_style_clip_corner(b_left, true, 0);
     make_btile(bt[BT_V], b_left, "VOLTAGE", &panel_font_60, HM_VOLTS, false);
     make_btile(bt[BT_A], b_left, "CURRENT", second, HM_AMPS, true);
@@ -134,6 +137,7 @@ static void build_battery(lv_obj_t *p, int top) {
         lv_obj_set_style_bg_opa(bt[k].box, LV_OPA_TRANSP, 0);
         lv_obj_set_style_bg_opa(bt[k].box, LV_OPA_COVER, LV_STATE_PRESSED);
         lv_obj_set_style_radius(bt[k].box, 0, 0);
+        lv_obj_set_style_border_width(bt[k].box, 0, 0);
     }
     make_btile(bt[BT_SOC], p, "STATE OF CHARGE", second, HM_SOC, true);
     // The fill bar, between the % and the time left
@@ -159,7 +163,7 @@ static void layout_battery(bool alarm, bool aux) {
     int key = alarm * 2 + aux;
     if (key == b_layout) return;
     b_layout = key;
-    int M = px(20), G = px(14), alarmH = px(52);
+    int alarmH = px(52);
     int y = b_top;
     if (alarm) {
         lv_obj_set_pos(b_alarm, M, y);
@@ -169,12 +173,13 @@ static void layout_battery(bool alarm, bool aux) {
     } else {
         lv_obj_add_flag(b_alarm, LV_OBJ_FLAG_HIDDEN);
     }
-    int h = H - M - y;
+    int h = H - M_BOT - y;
     int lw = (W - 2 * M - G) / 2;
     int rx = M + lw + G, rw = W - M - rx;
     lv_obj_set_pos(b_left, M, y);
     lv_obj_set_size(b_left, lw, h);
-    lv_obj_set_style_border_width(b_left, alarm ? 3 : 0, 0);
+    lv_obj_set_style_border_width(b_left, alarm ? 3 : 1, 0);
+    lv_obj_set_style_border_color(b_left, lv_color_hex(alarm ? c_alert : c_line), 0);
     int vh = h * 58 / 100;
     lv_obj_set_pos(bt[BT_V].box, 0, 0);
     lv_obj_set_size(bt[BT_V].box, LV_PCT(100), vh);
@@ -196,9 +201,9 @@ static uint32_t tank_colour(uint8_t type) {
     if (night) return c_on;
     switch (type) {
         case 0: case 6: return 0xE0A030;   // fuel, gasoline: amber
-        case 1:         return 0x4A9EFF;   // fresh water: blue
+        case 1:         return 0x5FB4E8;   // fresh water: blue
         case 4:         return 0xB07030;   // oil
-        default:        return 0x9A8A70;   // waste, black water, live well
+        default:        return 0xA39A86;   // waste, black water, live well
     }
 }
 
@@ -215,6 +220,10 @@ static void build_tanks(lv_obj_t *p, int top) {
         t.slot = -1;
         t.box = lv_obj_create(p);
         lv_obj_remove_style_all(t.box);
+        lv_obj_set_style_bg_opa(t.box, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(t.box, px(8), 0);
+        lv_obj_set_style_border_width(t.box, 1, 0);
+        lv_obj_set_style_pad_ver(t.box, px(14), 0);
         lv_obj_remove_flag(t.box, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(t.box, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(t.box, tank_clicked, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)k);
@@ -243,11 +252,10 @@ static void build_tanks(lv_obj_t *p, int top) {
 
 // Lay the tank columns out for n tanks, centred
 static void layout_tanks(int n) {
-    int M = px(20), G = px(24);
     int w = n ? (W - 2 * M - (n - 1) * G) / n : 0;
-    if (w > px(200)) w = px(200);
+    w = min(w, (W - 2 * M - G) / 2);   // two or more fill the width; one takes half of it
     int x0 = (W - (n * w + (n - 1) * G)) / 2;
-    int h = H - page_top - M;
+    int h = H - page_top - M_BOT;
     int nameH = px(34), pctH = px(48), lH = px(30);
     for (int k = 0; k < MAX_TANKS; k++) {
         TankCol &t = tc[k];
@@ -256,14 +264,15 @@ static void layout_tanks(int n) {
         lv_obj_set_pos(t.box, x0 + k * (w + G), page_top);
         lv_obj_set_size(t.box, w, h);
         lv_obj_align(t.name, LV_ALIGN_TOP_MID, 0, 0);
-        lv_obj_set_size(t.bar, w * 6 / 10, h - nameH - pctH - lH);
+        lv_obj_set_size(t.bar, w * 6 / 10, h - 2 * px(14) - nameH - pctH - lH);
         lv_obj_align(t.bar, LV_ALIGN_TOP_MID, 0, nameH);
         lv_obj_align(t.pct, LV_ALIGN_BOTTOM_MID, 0, -lH);
         lv_obj_align(t.litres, LV_ALIGN_BOTTOM_MID, 0, 0);
     }
 }
 
-void pages_build(lv_obj_t *battery_page, lv_obj_t *tanks, int top) {
+void pages_build(lv_obj_t *battery_page, lv_obj_t *tanks, int top, int side, int bottom, int gap) {
+    M = side; M_BOT = bottom; G = gap;
     build_battery(battery_page, top);
     build_tanks(tanks, top);
     tanks_shown = -1;
@@ -276,15 +285,15 @@ static void restyle() {
         for (BTile &t : bt) {
             lv_obj_set_style_bg_color(t.box, lv_color_hex(c_panel), 0);
             lv_obj_set_style_bg_color(t.box, lv_color_mix(lv_color_hex(c_label), lv_color_hex(c_panel), LV_OPA_30), LV_STATE_PRESSED);
+            lv_obj_set_style_border_color(t.box, lv_color_hex(c_line), 0);
             lv_obj_set_style_text_color(t.box, lv_color_hex(c_text), 0);
             lv_obj_set_style_text_color(t.st.cap, lv_color_hex(c_label), 0);
             lv_obj_set_style_text_color(t.st.sub, lv_color_hex(c_label), 0);
         }
         lv_obj_set_style_bg_color(b_left, lv_color_hex(c_panel), 0);
-        lv_obj_set_style_border_color(b_left, lv_color_hex(c_alert), 0);
         lv_obj_set_style_bg_color(b_bar, lv_color_hex(c_bg), 0);
         lv_obj_set_style_bg_color(b_alarm, lv_color_hex(c_alert), 0);
-        lv_obj_set_style_text_color(b_alarm_lbl, lv_color_hex(night ? 0x000000 : 0xFFFFFF), 0);
+        lv_obj_set_style_text_color(b_alarm_lbl, lv_color_hex(c_on_text), 0);
     }
     if (batt_msg) lv_obj_set_style_text_color(batt_msg, lv_color_hex(c_label), 0);
     if (tanks_msg) lv_obj_set_style_text_color(tanks_msg, lv_color_hex(c_label), 0);
@@ -292,8 +301,11 @@ static void restyle() {
         if (!t.box) continue;
         lv_obj_set_style_text_color(t.box, lv_color_hex(c_text), 0);
         lv_obj_set_style_text_color(t.name, lv_color_hex(c_label), 0);
-        lv_obj_set_style_bg_color(t.bar, lv_color_hex(c_panel), 0);
+        lv_obj_set_style_bg_color(t.box, lv_color_hex(c_panel), 0);
+        lv_obj_set_style_border_color(t.box, lv_color_hex(c_line), 0);
+        lv_obj_set_style_bg_color(t.bar, lv_color_hex(c_bg), 0);
     }
+    b_layout = -1;      // and the outline
     tanks_shown = -1;   // recolour the fills on the next refresh
 }
 
@@ -408,13 +420,9 @@ void pages_refresh() {
 static uint32_t C_BG, C_PANEL, C_BORDER, C_TEXT, C_DIM, C_FILL, C_WARN;
 
 static void chart_colours() {
-    if (night) {
-        C_BG = 0x000000; C_PANEL = 0x0A0202; C_BORDER = 0x3A0C0C; C_TEXT = 0xB03A30;
-        C_DIM = 0x7A2020; C_FILL = 0xB4231A; C_WARN = 0xFF8A70;
-    } else {
-        C_BG = 0x000000; C_PANEL = 0x111214; C_BORDER = 0x3A3D42; C_TEXT = 0xF2F2F2;
-        C_DIM = 0xB4B4B4; C_FILL = 0x4A9EFF; C_WARN = 0xFFB020;
-    }
+    C_BG = c_bg; C_PANEL = c_card; C_BORDER = c_line; C_DIM = c_label; C_FILL = c_on;
+    C_TEXT = c_text;
+    C_WARN = night ? 0xFF8A70 : 0x6FD3C4;   // the rate line: apart from the columns
 }
 
 static const int MAXC = 30;
@@ -679,7 +687,7 @@ static void build_chart() {
     lv_obj_align(c_title, LV_ALIGN_TOP_LEFT, px(20 + 72 + 16), px(26));
 
     // ◀ span ▶ grouped at the right: which span, and which period
-    int pageW = px(58), winW = px(170), gap = px(8);
+    int pageW = px(58), winW = px(170), gap = G;
     c_next = ctrl_button(LV_SYMBOL_RIGHT, pageW, [](lv_event_t *) {
         c_offset -= c_count / 2; if (c_offset < 0) c_offset = 0; refresh_chart(); });
     lv_obj_align(c_next, LV_ALIGN_TOP_RIGHT, -px(20), px(14));

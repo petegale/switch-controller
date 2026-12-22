@@ -1,5 +1,4 @@
 #include "web.h"
-#include "panel_config.h"
 #include "net.h"
 #include "web_page.h"
 #include "history.h"
@@ -78,6 +77,31 @@ void web_init(Preferences &prefs) {
         if (panel_set_sensing(d["unit"] | -1, d["mask"] | -1, err, sizeof(err))) server.send(200, "application/json", "{\"ok\":true}");
         else send_error(400, err);
     });
+    server.on("/api/test", HTTP_POST, [] {
+        touch();
+        JsonDocument d;
+        if (deserializeJson(d, server.arg("plain"))) { send_error(400, "Bad request"); return; }
+        char err[96];
+        if (panel_test_channel(d["unit"] | -1, d["ch"] | -1, err, sizeof(err))) server.send(200, "application/json", "{\"ok\":true}");
+        else send_error(400, err);
+    });
+    // Sent while someone is typing or tapping on the page, so setup doesn't close on them
+    server.on("/api/alive", HTTP_POST, [] {
+        touch();
+        server.send(200, "application/json", "{\"ok\":true}");
+    });
+    // Wi-Fi networks in range: POST starts looking, GET says how it's going
+    server.on("/api/scan", HTTP_POST, [] {
+        touch();
+        net_scan_start();
+        server.send(200, "application/json", "{\"ok\":true}");
+    });
+    server.on("/api/scan", HTTP_GET, [] {
+        String out;
+        net_scan_json(out);
+        server.sendHeader("Cache-Control", "no-store");
+        server.send(200, "application/json", out);
+    });
     server.on("/api/bmv", HTTP_POST, [] {
         touch();
         JsonDocument d;
@@ -90,19 +114,6 @@ void web_init(Preferences &prefs) {
         if (ok) server.send(200, "application/json", "{\"ok\":true}");
         else send_error(400, err);
     });
-    server.on("/api/draw-reset", HTTP_POST, [] {
-        touch();
-        JsonDocument d;
-        if (deserializeJson(d, server.arg("plain"))) { send_error(400, "Bad request"); return; }
-        if (d["all"] | false) panel_reset_draw(-1);
-        else {
-            int i = config_find(d["unit"] | 0, d["ch"] | 0);
-            if (i < 0) { send_error(400, "No such circuit"); return; }
-            panel_reset_draw(i);
-        }
-        server.send(200, "application/json", "{\"ok\":true}");
-    });
-    // The phone or laptop's clock, sent when the page opens (as VictronConnect does)
     server.on("/api/time", HTTP_POST, [] {
         JsonDocument d;
         if (!deserializeJson(d, server.arg("plain")) && d["t"].is<uint32_t>()) hist_set_time(d["t"].as<uint32_t>(), "the setup page");

@@ -5,337 +5,388 @@
 // Plain HTML and JavaScript, no outside files, so it works with no internet.
 
 static const char WEB_PAGE[] = R"HTML(<!doctype html>
-<html lang=en><head><meta charset=utf-8>
+<html lang=en style="background:#070f0e"><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>Switch panel setup</title>
 <style>
-body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#0b0f14;color:#dfe6ee}
-main{max-width:920px;margin:auto;padding:12px 12px 0}
-h1{font-size:1.35em;margin:.4em 0}
-h2{font-size:1.1em;margin:1.6em 0 .5em;border-bottom:1px solid #2a333d;padding-bottom:4px}
-h3{font-size:1em;margin:1em 0 .3em}
-input,select,button{font:inherit;padding:7px 9px;border-radius:7px;border:1px solid #3a4652;background:#141a21;color:inherit}
-input[type=checkbox]{width:1.3em;height:1.3em;padding:0}
-button{cursor:pointer}
-button:disabled,select:disabled,input:disabled{opacity:.4}
-button.primary{background:#2fb24c;color:#000;border:0;font-weight:600;padding:10px 22px}
-table{border-collapse:collapse;width:100%}
-td,th{padding:5px 4px;text-align:left;border-bottom:1px solid #1e252e;vertical-align:middle}
-th{font-weight:500;color:#8a96a3;font-size:.9em}
-.wrap{overflow-x:auto}
-.muted{color:#8a96a3;font-size:.92em}
-.st-on{color:#2fb24c}.st-fault{color:#ff6b5a;font-weight:600}.st-off,.st-\-{color:#8a96a3}
-.rules{background:#141a21;padding:4px 12px;border-radius:8px}
-.rules label{display:inline-block;margin:3px 14px 3px 0}
-.row{display:flex;gap:6px;align-items:center;margin:4px 0}
-.bar{position:sticky;bottom:0;background:#0b0f14;padding:10px 0;margin-top:20px;display:flex;gap:10px;align-items:center;border-top:1px solid #2a333d}
-#msg{flex:1}
-.err{color:#ff6b5a}.ok{color:#2fb24c}
-</style></head><body><main>
-<h1>Switch panel setup</h1>
-<p class=muted>Layout changes show on the screen when you press Save. Sensing changes go to the switch unit straight away.</p>
-
-<h2>Title</h2>
-<input id=title maxlength=23 style="width:100%;box-sizing:border-box">
-
-<h2>Groups</h2>
-<p class=muted>Up to 4, shown in this order. A group with no circuits isn't shown.</p>
-<div id=groups></div>
-<button id=addg>Add group</button>
-
-<h2>Switch units</h2>
-<p class=muted>Give a channel a name to show it on the screen. Leave the name empty to hide it.
-Untick Sensed for a channel with no sense wire, so it doesn't show as a fault.</p>
-<div id=units>Loading…</div>
-
-<h2>Order on screen</h2>
-<div id=order></div>
-
-<h2>Battery monitor</h2>
-<p class=muted>Reads a Victron BMV-712 over Bluetooth, for the header bar and the battery page.
-In VictronConnect, open the BMV, then the settings cog, Product info. Turn on Instant Readout via Bluetooth,
-then tap Show next to Instant Readout details and copy the encryption key here.</p>
-<div class=row><input id=bmvkey placeholder="32-character encryption key" maxlength=40 autocomplete=off style="flex:1;font-family:monospace">
-<button id=bmvsave>Save key</button><button id=bmvoff>Turn off</button></div>
-<p id=bmvstat class=muted></p>
-<p>In the header bar show:
-<label><input type=checkbox class=bshow value=1> charge %</label>
-<label><input type=checkbox class=bshow value=2> volts</label>
-<label><input type=checkbox class=bshow value=4> amps</label>
-<label><input type=checkbox class=bshow value=8> watts</label>
-<label><input type=checkbox class=bshow value=16> time left</label></p>
-
-<h2>What each circuit draws</h2>
-<p class=muted>Learned from the battery monitor each time a circuit switches on or off, when nothing else switches at the same moment.
-Circuits that vary, like a fridge, settle on an average over time. Reset a circuit after changing what's on it.</p>
-<div id=draws class=muted>Needs the battery monitor.</div>
-<p><button id=drawall>Reset all</button></p>
-
-<h2>Your Wi-Fi</h2>
-<p class=muted>Join your home or boat Wi-Fi. The screen stays on it, and next time you open setup it shows a code
-for this page on your Wi-Fi, so your phone or laptop keeps its internet. It's also used for updates.</p>
-<div class=row><input id=wssid placeholder="Network name" maxlength=32 autocomplete=off style="flex:1">
-<input id=wpass type=password placeholder="Password" maxlength=63 autocomplete=off style="flex:1"></div>
-<div class=row><button id=wsave>Join</button><button id=wforget>Forget</button></div>
-<p id=wstat class=muted></p>
-
-<h2>Test data</h2>
-<p class=muted>Shows made-up battery readings, tank levels and a year of history, to try the battery and tank pages.
-Nothing made up is saved. It stays on after a restart until you turn it off here, and the screen shows TEST DATA while it's on.</p>
-<p><label><input type=checkbox id=testdata> Show test data</label></p>
-
-<h2>Backup</h2>
-<p class=muted>Download keeps a copy of this layout, including unsaved changes. Loading a file replaces the layout on this page; press Save to use it.</p>
-<div class=row><button id=dl>Download layout</button>
-<label class=row>Load a layout file <input type=file id=ul accept=".json,application/json"></label></div>
-
-<div class=bar><span id=msg class=muted></span><button id=save class=primary>Save</button></div>
-</main>
+:root{--bg:#070f0e;--card:#1e312f;--ctl:#2f4a47;--edge:#3b5956;--text:#e6eeeb;--quiet:#9db1ad;--line:#2f4a47;--on:#22903e;--on-text:#000;--bad:#ff8d8a;--r:8px}
+*{box-sizing:border-box}
+#waves{position:fixed;inset:0;z-index:-1;opacity:.13}
+body{font-family:"Avenir Next",system-ui,-apple-system,sans-serif;margin:0;background:var(--bg);color:var(--text);line-height:1.4}
+html body{background:none}
+main{max-width:560px;margin:auto;padding:12px 16px 90px}
+h1{font-size:1.4em;font-weight:600;margin:.5em 0}
+h2{font-size:1em;font-weight:600;color:var(--quiet);margin:1.6em 0 .5em}
+p{margin:.6em 0}
+input,select,button{font:inherit;color:inherit;min-height:46px;border-radius:var(--r);border:0}
+input[type=text],input[type=password],input[type=number],select{width:100%;padding:0 12px;background:var(--card);border:1px solid var(--edge)}
+button{cursor:pointer;background:var(--ctl);padding:0 16px}
+button:disabled,input:disabled{opacity:.4;cursor:default}
+button.main{background:var(--on);color:var(--on-text);width:100%;font-weight:600}
+button.wide{width:100%}
+button.plain{background:none;color:var(--quiet)}
+button.bad{background:none;color:var(--bad)}
+:focus-visible{outline:2px solid var(--on);outline-offset:2px}
+.list{background:var(--card);border:1px solid var(--edge);border-radius:var(--r);overflow:hidden}
+.item{display:flex;align-items:center;gap:4px;border-top:1px solid var(--line);padding-right:6px;min-height:54px}
+.item:first-child{border-top:0}
+.item>.open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border-radius:0;text-align:left;padding:0 8px 0 14px;min-height:54px}
+.item .name{font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .arrow{width:44px;padding:0;flex:none;background:none}
+.item .say{flex:1;padding:8px 8px 8px 14px}
+.go::after{content:"›";color:var(--quiet);font-size:1.3em}
+.lamp{width:16px;height:16px;border-radius:4px;flex:none;border:1px solid #6d8a86}.lamp.on{background:var(--on);border-color:var(--on)}.lamp.fault{background:#e0413a;border-color:#e0413a}
+.state{color:var(--quiet)}.state.on{color:var(--on);font-weight:600}.state.fault{color:var(--bad)}
+.quiet{color:var(--quiet);font-size:.93em}
+.warn{color:var(--bad)}
+.tick{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}
+.tick input{appearance:none;-webkit-appearance:none;width:28px;height:28px;min-height:0;flex:none;margin:0;border-radius:6px;background:var(--card);border:1px solid var(--edge);display:grid;place-content:center;cursor:pointer}
+.tick input:checked{background:var(--on);border-color:var(--on)}
+.tick input:checked::after{content:"";width:7px;height:13px;border:solid var(--on-text);border-width:0 3px 3px 0;transform:rotate(45deg) translate(-1px,-1px)}
+.stack>*{margin:0 0 10px}
+.pair{display:flex;gap:10px}.pair>*{flex:1}
+.top{display:flex;align-items:center;gap:6px;margin:0 0 .4em -10px}
+.top button{background:none;font-size:1.5em;padding:0 12px}
+.top h1{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#msg{position:fixed;left:16px;right:16px;bottom:16px;max-width:528px;margin:auto;padding:13px 16px;border-radius:var(--r);background:var(--ctl);box-shadow:0 4px 18px #000a}
+#msg:empty{display:none}
+#msg.err{background:#c4302b;color:#fff}
+</style></head><body><div id=waves></div><main id=app><p class=quiet>Loading…</p></main>
+<div id=msg role=status></div>
 <script>
-let cfg=null,units=[],dirty=false,open={},drawsSeen='';
-const $=id=>document.getElementById(id);
+// The same faint waves as the screen, as a picture that fills the window
+{let p='';for(let k=-1;k<47;k++){const n=k*1.5;let d='M';for(let x=0;x<=800;x+=10)d+=`${x} ${(n*13-60+34*Math.sin(x/118+n*.055)+20*Math.sin(x/61-n*.09)+x*.06).toFixed(1)} `;p+=`<path d="${d}"/>`}
+document.getElementById('waves').innerHTML=`<svg width="100%" height="100%" viewBox="0 0 800 850" preserveAspectRatio="xMidYMid slice" fill=none stroke=#7fb5ad stroke-width=1.3>${p}</svg>`}
+let cfg=null,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,sense={},testUntil=0;
+const $=id=>document.getElementById(id),app=$('app');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const key=(u,c)=>u+'.'+c;
+const key=k=>k.unit+'.'+k.ch;
 const split=k=>k.split('.').map(Number);
-const find=(u,c)=>cfg.circuits.findIndex(k=>k.unit==u&&k.ch==c);
-const circ=k=>{const[u,c]=split(k);const i=find(u,c);return i<0?null:cfg.circuits[i]};
+const get=(c,kk)=>c.circuits.find(k=>key(k)==kk);
+const nameOf=(c,kk)=>{const k=get(c,kk);return k?k.name||'This circuit':'Unit '+split(kk)[0]+' channel '+split(kk)[1]};
 const unitInfo=id=>units.find(u=>u.id==id);
-function msg(t,cls){$('msg').textContent=t;$('msg').className=cls||'muted'}
-function mark(){dirty=true;msg('Not saved yet')}
-function unitList(){const s=new Set(units.map(u=>u.id));cfg.circuits.forEach(k=>s.add(k.unit));return[...s].sort((a,b)=>a-b)}
-function nch(id){const u=unitInfo(id);let n=Math.max(8,u?u.ch.length:0);cfg.circuits.forEach(k=>{if(k.unit==id)n=Math.max(n,k.ch)});return n}
-const ruleCount=k=>k.off.length+k.with.length+(k.timer?1:0)+(k.confirm?1:0)+(k.suntimer?1:0);
+const heard=u=>u&&u.age<10;
+const copy=o=>JSON.parse(JSON.stringify(o));
+const where=kk=>{const[u,c]=split(kk);return`Unit ${u}, channel ${c}`};
 
-async function load(){
-  fetch('/api/time',{method:'POST',body:JSON.stringify({t:Math.floor(Date.now()/1000)})}).catch(()=>{});
-  try{const r=await fetch('/api/state');const s=await r.json();cfg=s.config;units=s.units;renderAll();bmvLive(s.bmv,s.test);wifiLive(s.wifi);renderDraws(s.draws||[],s.bmv.set);msg('')}
-  catch(e){msg('Could not reach the screen. Is this phone on its Wi-Fi?','err')}
+function msg(t,bad){clearTimeout(msgTimer);$('msg').textContent=t||'';$('msg').className=bad?'err':'';if(t&&!bad)msgTimer=setTimeout(()=>msg(''),2500)}
+async function post(url,o){
+  let r;
+  try{r=await fetch(url,{method:'POST',body:JSON.stringify(o||{})})}
+  catch(e){throw Error("Couldn't reach the screen. Is this phone still on its Wi-Fi?")}
+  if(!r.ok){let e='Something went wrong';try{e=(await r.json()).error}catch(x){}throw Error(e)}
 }
-function renderAll(){$('title').value=cfg.title;renderGroups();renderUnits();renderOrder()}
+// The state shown for a channel: on, off, fault, or why it isn't known
+function stateOf(kk){
+  const[u,c]=split(kk),i=unitInfo(u);
+  if(!heard(i))return'no signal';
+  const s=i.ch[c-1];return!s||s=='-'?'not there':s;
+}
+const stateHtml=kk=>{const s=stateOf(kk);return`<span class="state ${s}" data-state="${kk}">${s}</span>`};
 
-function renderGroups(){
-  $('groups').innerHTML=cfg.groups.map((g,i)=>`<div class=row>
-    <input data-g=${i} value="${esc(g)}" maxlength=23 style="flex:1">
-    <button data-gup=${i} ${i==0?'disabled':''}>↑</button>
-    <button data-gdn=${i} ${i==cfg.groups.length-1?'disabled':''}>↓</button>
-    <button data-gdel=${i}>Remove</button></div>`).join('')||'<p class=muted>No groups yet.</p>';
-  $('addg').disabled=cfg.groups.length>=4;
-}
-function groupOptions(k){return cfg.groups.map((g,i)=>`<option value=${i} ${k&&k.group==i?'selected':''}>${esc(g)}</option>`).join('')}
-
-function renderDraws(list,bmvSet){
-  const j=JSON.stringify(list)+bmvSet;if(j==drawsSeen)return;drawsSeen=j;
-  if(!bmvSet){$('draws').innerHTML='Needs the battery monitor.';return}
-  const name=c=>{const k=cfg.circuits.find(k=>key(k.unit,k.ch)==c);return k?esc(k.name):c};
-  $('draws').innerHTML='<table>'+list.map(d=>`<tr><td>${name(d.c)}</td><td>${!d.n?'not measured yet':
-    d.varies?`${d.lo.toFixed(1)} to ${d.hi.toFixed(1)} A, average ${d.avg.toFixed(1)} A`:`about ${d.avg.toFixed(1)} A`}</td>
-    <td class=muted>${d.n?d.n+' reading'+(d.n==1?'':'s'):''}</td><td>${d.n?`<button data-dreset="${d.c}">Reset</button>`:''}</td></tr>`).join('')+'</table>';
-}
-async function drawReset(o){
-  try{const r=await fetch('/api/draw-reset',{method:'POST',body:JSON.stringify(o)});if(!r.ok)throw 0;drawsSeen='';poll()}
-  catch(e){msg('Could not reset it','err')}
-}
-
-function renderUnits(){
-  const ids=unitList();
-  if(!ids.length){$('units').innerHTML='<p class=muted>No switch units heard yet. Check the NMEA 2000 cables and that the units have power.</p>';return}
-  $('units').innerHTML=ids.map(id=>{
-    let rows='';
-    for(let c=1;c<=nch(id);c++){
-      const k=circ(key(id,c)),d=k?'':'disabled',kk=key(id,c);
-      rows+=`<tr><td>${c}</td><td id="now-${id}-${c}">—</td>
-      <td><input type=checkbox id="sense-${id}-${c}" data-sense="${kk}" disabled></td>
-      <td><input data-name="${kk}" value="${k?esc(k.name):''}" placeholder="hidden" maxlength=23 style="width:9em"></td>
-      <td><select data-group="${kk}" ${d}>${groupOptions(k)}</select></td>
-      <td><input type=checkbox data-bulb="${kk}" ${k&&k.bulb?'checked':''} ${d}></td>
-      <td><button data-rules="${kk}" ${d}>Rules${k&&ruleCount(k)?' ('+ruleCount(k)+')':''}</button></td></tr>`;
-      if(k&&open[kk])rows+=`<tr><td colspan=7>${rulesHtml(k)}</td></tr>`;
+// Follows each circuit coming on through the rules. The screen makes the same check when saving.
+function conflict(c){
+  for(const s of c.circuits){
+    const want={[key(s)]:1},q=[key(s)];
+    while(q.length){
+      const k=get(c,q.shift());if(!k)continue;const on=want[key(k)];
+      const next=[...(on>0?k.off.map(r=>[r,-1]):[]),...k.with.map(r=>[r,on])];
+      for(const[r,v]of next){
+        if(!get(c,r)||want[r]==v)continue;
+        if(want[r])return r==key(s)?`When ${s.name||'this'} comes on, the rules would turn it straight off again`
+          :`When ${s.name||'this'} comes on, the rules would turn ${nameOf(c,r)} both on and off`;
+        want[r]=v;q.push(r);
+      }
     }
-    return `<h3 id="uh-${id}">Unit ${id}</h3><div class=wrap><table>
-      <tr><th>Ch</th><th>Now</th><th>Sensed</th><th>Name</th><th>Group</th><th>Bulb</th><th></th></tr>${rows}</table></div>`;
-  }).join('');
-  live();
-}
-
-function rulesHtml(k){
-  const kk=key(k.unit,k.ch),others=cfg.circuits.filter(o=>o!==k);
-  const list=f=>others.map(o=>{const r=key(o.unit,o.ch);
-    return `<label><input type=checkbox data-rule=${f} data-of="${kk}" value="${r}" ${k[f].includes(r)?'checked':''}> ${esc(o.name)}</label>`}).join('')
-    ||'<span class=muted>No other circuits yet</span>';
-  return `<div class=rules>
-  <p><b>When ${esc(k.name)} comes on, switch these off</b><br>${list('off')}</p>
-  <p><b>These follow ${esc(k.name)}, on and off</b><br>${list('with')}</p>
-  <p><label>Switch ${esc(k.name)} off after <input type=number min=0 max=1440 data-timer="${kk}" value="${k.timer||0}" style="width:5em"> minutes (0 = never)</label></p>
-  <p><label><input type=checkbox data-confirm="${kk}" ${k.confirm?'checked':''}> Ask before switching from the screen</label></p>
-  <p><label><input type=checkbox data-suntimer="${kk}" ${k.suntimer?'checked':''}> Sunset timer: on before sunset, off after sunrise (set it on the screen: press and hold ${esc(k.name)})</label></p>
-  <p class=muted>Rules run on the screen: if it's off, they don't.</p></div>`;
-}
-
-function renderOrder(){
-  $('order').innerHTML=cfg.groups.map((g,gi)=>{
-    const items=cfg.circuits.map((k,i)=>[k,i]).filter(([k])=>k.group==gi);
-    return `<h3>${esc(g)}</h3>`+(items.length?items.map(([k,i],j)=>`<div class=row>
-      <span style="flex:1">${k.bulb?'💡 ':''}${esc(k.name)} <span class=muted>unit ${k.unit} ch ${k.ch}</span></span>
-      <button data-oup=${i} ${j==0?'disabled':''}>↑</button>
-      <button data-odn=${i} ${j==items.length-1?'disabled':''}>↓</button></div>`).join('')
-      :'<p class=muted>Empty, so not shown.</p>');
-  }).join('');
-}
-
-function wifiLive(w){
-  if(!w)return;
-  $('wstat').textContent=!w.ssid?'Not joined to a network.':w.connected?`Joined ${w.ssid}: ${w.ip} (${w.host})`:`Joining ${w.ssid}… (check the name and password if this stays)`;
-}
-async function wifiSend(ssid,pass){
-  try{const r=await fetch('/api/wifi',{method:'POST',body:JSON.stringify({ssid,pass})});
-    if(r.ok){$('wpass').value='';msg(ssid?`Joining ${ssid}`:'Wi-Fi forgotten','ok')}else msg((await r.json()).error,'err')}
-  catch(e){msg('Could not reach the screen','err')}
-}
-function bmvLive(b,test){
-  if(test!=null&&document.activeElement!=$('testdata'))$('testdata').checked=test;
-  if(!b)return;
-  if(b.show!=null)document.querySelectorAll('.bshow').forEach(c=>{if(document.activeElement!=c)c.checked=!!(b.show&+c.value)});
-  $('bmvstat').textContent=!b.set?'Not set up.':b.v!=null?`Receiving: ${b.v.toFixed(2)} V, ${b.a>0?'+':''}${b.a.toFixed(2)} A`:'Key saved. Waiting for the BMV… (it must be within Bluetooth range)';
-}
-async function bmvPost(o,ok){
-  try{const r=await fetch('/api/bmv',{method:'POST',body:JSON.stringify(o)});
-    if(r.ok)msg(ok,'ok');else msg((await r.json()).error,'err')}
-  catch(e){msg('Could not reach the screen','err')}
-}
-document.addEventListener('change',e=>{
-  const t=e.target;
-  if(t.classList.contains('bshow')){let s=0;document.querySelectorAll('.bshow').forEach(c=>{if(c.checked)s|=+c.value});bmvPost({show:s},'Header items saved')}
-  else if(t.id=='testdata')bmvPost({test:t.checked},t.checked?'Test data on':'Test data off');
-});
-async function bmvSend(key){
-  try{const r=await fetch('/api/bmv',{method:'POST',body:JSON.stringify({key})});
-    if(r.ok){$('bmvkey').value='';msg(key?'Battery monitor key saved':'Battery monitor turned off','ok')}else msg((await r.json()).error,'err')}
-  catch(e){msg('Could not reach the screen','err')}
-}
-
-function live(){
-  unitList().forEach(id=>{
-    const u=unitInfo(id),h=$('uh-'+id),heard=u&&u.age<10;
-    if(h)h.textContent=`Unit ${id}`+(!u?' · not heard':heard?'':` · not heard for ${Math.round(u.age)} s`)
-      +(u&&u.jumper?' · sense-off jumper fitted, so sensing is off on every channel':'');
-    for(let c=1;c<=nch(id);c++){
-      const n=$(`now-${id}-${c}`);
-      if(n){const s=heard?(u.ch[c-1]||'-'):'-';n.textContent=s=='-'?'—':s;n.className='st-'+s}
-      const cb=$(`sense-${id}-${c}`);
-      if(cb&&!cb.dataset.busy){const known=heard&&u.sense!=null&&c<=8;cb.disabled=!known;cb.checked=known&&!!((u.sense>>(c-1))&1)}
-    }
-  });
-}
-
-async function poll(){
-  try{
-    const s=await(await fetch('/api/state')).json();
-    const before=unitList().join();units=s.units;bmvLive(s.bmv,s.test);wifiLive(s.wifi);renderDraws(s.draws||[],s.bmv.set);
-    if(unitList().join()!=before){if(dirty)msg('Another switch unit was found. Save, then reload the page to see it.');else{cfg=s.config;renderAll()}}
-    else live();
-  }catch(e){msg('Lost contact with the screen. Is this phone still on its Wi-Fi?','err')}
-}
-
-// Enable or disable a row's controls after a circuit is added or removed
-function syncRow(kk){
-  const k=circ(kk);
-  document.querySelectorAll(`[data-group="${kk}"],[data-bulb="${kk}"],[data-rules="${kk}"]`).forEach(e=>e.disabled=!k);
-  const sel=document.querySelector(`[data-group="${kk}"]`);if(sel)sel.innerHTML=groupOptions(k);
-}
-
-function setName(kk,name){
-  name=name.trim();const[u,c]=split(kk);let i=find(u,c);
-  if(name&&i<0){
-    if(!cfg.groups.length){msg('Add a group first','err');document.querySelector(`[data-name="${kk}"]`).value='';return}
-    if(cfg.circuits.length>=32){msg('At most 32 circuits','err');return}
-    cfg.circuits.push({name,bulb:false,unit:u,ch:c,group:0,timer:0,confirm:false,suntimer:false,off:[],with:[]});
-  }else if(name){cfg.circuits[i].name=name}
-  else if(i>=0){
-    cfg.circuits.splice(i,1);delete open[kk];
-    cfg.circuits.forEach(o=>{o.off=o.off.filter(r=>r!=kk);o.with=o.with.filter(r=>r!=kk)});
   }
-  syncRow(kk);renderOrder();mark();
+  return null;
 }
 
-async function setSense(kk,on){
-  const[id,c]=split(kk),u=unitInfo(id),cb=$(`sense-${id}-${c}`);
-  if(!u||u.sense==null)return;
-  const m=on?(u.sense|(1<<(c-1))):(u.sense&~(1<<(c-1)));
-  cb.dataset.busy=1;
+// ---- pages ----
+function home(){
+  const row=(k,list,j)=>`<div class=item><button class="open go" data-go="c/${key(k)}"><i class="lamp" data-lamp="${key(k)}"></i><span class=name>${esc(k.name)}</span>${stateHtml(key(k))}</button>
+    <button class=arrow data-move="${key(k)}" data-dir=-1 aria-label="Move ${esc(k.name)} up" ${j?'':'disabled'}>↑</button>
+    <button class=arrow data-move="${key(k)}" data-dir=1 aria-label="Move ${esc(k.name)} down" ${j<list.length-1?'':'disabled'}>↓</button></div>`;
+  const block=(t,light)=>{const l=cfg.circuits.filter(k=>!!k.bulb==light);
+    return l.length?`<h2>${t}</h2><div class=list>${l.map((k,j)=>row(k,l,j)).join('')}</div>`:''};
+  app.innerHTML=`<h1>Switch panel setup</h1><div id=warn></div>
+    ${cfg.circuits.length?block('Lights',true)+block('Everything else',false):'<p>No circuits yet. Add the first one below.</p>'}
+    <p><button class=wide data-go=add>Add a circuit</button></p>
+    <h2>Settings</h2><div class=list>
+    <div class=item><button class="open go" data-go=battery><span class=name>Battery monitor</span><span class=state id=sumbmv></span></button></div>
+    <div class=item><button class="open go" data-go=wifi><span class=name>Your Wi-Fi</span><span class=state id=sumwifi></span></button></div>
+    <div class=item><button class="open go" data-go=more><span class=name>More</span><span class=state id=summore></span></button></div></div>`;
+}
+const top_=t=>`<div class=top><button data-back aria-label=Back>‹</button><h1>${esc(t)}</h1></div>`;
+const tick=(id,label,on,dis)=>`<label class=tick><input type=checkbox id=${id} ${on?'checked':''} ${dis?'disabled':''}><span>${label}</span></label>`;
+
+function free(){
+  const out=[];
+  units.filter(heard).forEach(u=>u.ch.forEach((s,i)=>{const kk=u.id+'.'+(i+1);if(s!='-'&&!get(cfg,kk))out.push(kk)}));
+  return out;
+}
+function addPage(){
+  const f=free();
+  app.innerHTML=top_('Add a circuit')+(f.length?`<p class=quiet>These channels aren't in use. Test turns one on for 3 seconds, so you can see what it is.</p>
+    <div class=list>${f.map(kk=>`<div class=item><button class="open go" data-go="c/${kk}"><span class=name>${where(kk)}</span>${stateHtml(kk)}</button>
+    <button data-test="${kk}">Test</button></div>`).join('')}</div>`
+    :`<p>${units.some(heard)?'Every channel is in use.':'No switch units heard. Check their power and the NMEA 2000 cables.'}</p>`);
+  app.dataset.free=f.join();
+}
+
+function rulesOf(kk){   // every rule that involves this circuit, from both ends
+  const k=get(draft,kk),n=r=>esc(nameOf(draft,r)),out=[];
+  k.off.forEach(r=>out.push([`Turns ${n(r)} off when it comes on`,kk,'off',r]));
+  k.with.forEach(r=>out.push([`${n(r)} goes on and off with it`,kk,'with',r]));
+  draft.circuits.forEach(o=>{if(o==k)return;
+    if(o.with.includes(kk))out.push([`Follows ${esc(o.name)}, on and off`,key(o),'with',kk]);
+    if(o.off.includes(kk))out.push([`Goes off when ${esc(o.name)} comes on`,key(o),'off',kk])});
+  if(k.timer)out.push([`Turns off after ${k.timer} minute${k.timer==1?'':'s'}`,kk,'timer','']);
+  return out;
+}
+function rulesHtml(){
+  const r=rulesOf(draftKey);
+  return(r.length?`<div class=list>${r.map(x=>`<div class=item><span class=say>${x[0]}</span><button class="arrow plain" data-unrule="${x[1]}|${x[2]}|${x[3]}" aria-label="Remove this rule">✕</button></div>`).join('')}</div>`
+    :'<p class=quiet>None.</p>')+'<p id=addrule><button data-addrule>Add a rule</button></p>';
+}
+function ruleForm(){
+  const others=draft.circuits.filter(o=>key(o)!=draftKey);
+  $('addrule').innerHTML=`<div class=stack><select id=rkind aria-label="Kind of rule">
+    ${others.length?`<option value=off>When it comes on, turn off…</option><option value=with>Make another circuit follow it…</option><option value=follow>Make it follow another circuit…</option>`:''}
+    <option value=timer>Turn it off after a time…</option></select>
+    <select id=rwho aria-label=Circuit>${others.map(o=>`<option value="${key(o)}">${esc(o.name)}</option>`).join('')}</select>
+    <input id=rmin type=number inputmode=numeric min=1 max=1440 placeholder=Minutes aria-label=Minutes>
+    <div class=pair><button data-cancelrule>Cancel</button><button class=main data-saverule>Add</button></div></div>`;
+  ruleKind();
+}
+function ruleKind(){const t=$('rkind').value=='timer';$('rwho').hidden=t;$('rmin').hidden=!t}
+
+function circuitPage(kk){
+  let k=get(cfg,kk);const isNew=!k;
+  draft=copy(cfg);draftKey=kk;sense={};
+  if(isNew){const[u,c]=split(kk);draft.circuits.push(k={name:'',bulb:false,unit:u,ch:c,timer:0,confirm:false,suntimer:false,off:[],with:[]})}
+  k=get(draft,kk);
+  app.innerHTML=top_(isNew?'New circuit':k.name)+`
+    <div class=list><div class=item><span class=say>${where(kk)}, ${stateHtml(kk)}</span><button data-test="${kk}">Test</button></div></div>
+    <p class=quiet id=testnote></p>
+    <h2><label for=cname>Name</label></h2><input type=text id=cname maxlength=23 autocomplete=off value="${esc(k.name)}">
+    <h2>Options</h2>
+    ${tick('cbulb',"It's a light",k.bulb)}
+    ${tick('cconfirm','Ask before switching',k.confirm)}
+    ${tick('csun','Turn off 30 minutes after sunrise',k.suntimer)}
+    <div id=senserow></div>
+    <h2>Rules</h2><div id=rules>${rulesHtml()}</div>
+    <p style="margin-top:28px"><button class=main data-back>Done</button></p>
+    <p id=undo hidden><button class="wide plain" data-discard>Leave without saving</button></p>
+    ${isNew?'':'<p><button class="wide bad" data-remove>Remove from the screen</button></p>'}`;
+  if(isNew)$('cname').focus();
+}
+function senseRow(){   // appears once the unit has said what it senses
+  const r=$('senserow');if(!r)return;
+  const[u,c]=split(draftKey),i=unitInfo(u);
+  if(!heard(i)||i.sense==null||c>8||i.jumper){r.innerHTML=i&&i.jumper?'<p class=quiet>Sensing is off on this unit: its jumper is fitted.</p>':'';return}
+  if(!r.innerHTML)r.innerHTML=tick('csense',"Check for faults <span class=quiet>(untick if it has no sense wire)</span>",(i.sense>>(c-1))&1);
+}
+
+function batteryPage(){
+  app.innerHTML=top_('Battery monitor')+`<p id=bmvstat></p>
+    <h2>Show in the header</h2>${[[1,'Charge %'],[2,'Volts'],[4,'Amps'],[8,'Watts'],[16,'Time left']].map(([v,t])=>tick('bs'+v,t,info.bmv&&info.bmv.show&v)).join('')}
+    <h2><label for=bmvkey>Encryption key</label></h2><div class=stack>
+    <input type=text id=bmvkey placeholder="32 letters and numbers" maxlength=40 autocomplete=off autocapitalize=off>
+    <button class=wide data-bmvsave>Save key</button><button class="wide bad" id=bmvoff data-bmvoff hidden>Turn off the battery monitor</button></div>
+    <p class=quiet>For a Victron BMV-712. In VictronConnect, open the BMV, then the settings cog, then Product info. Turn on Instant Readout via Bluetooth, tap Show and copy the key.</p>`;
+}
+function wifiPage(){
+  app.innerHTML=top_('Your Wi-Fi')+`<p id=wstat></p>
+    <h2>Join a network</h2><div class=stack>
+    <select id=wpick aria-label="Networks in range"><option value="">Looking for networks…</option></select>
+    <input type=text id=wssid placeholder="Network name" maxlength=32 autocomplete=off autocapitalize=off hidden>
+    <input type=password id=wpass placeholder=Password maxlength=63 autocomplete=off>
+    <div class=pair><button data-scan>Look again</button><button class=main data-join>Join</button></div>
+    <button class="wide bad" id=wforget data-forget hidden>Forget this network</button></div>
+    <p class=quiet>The screen stays on this Wi-Fi, so your phone keeps its internet while you use this page. It's also used for updates.</p>`;
+  scan();
+}
+function morePage(){
+  app.innerHTML=top_('More')+`
+    <h2><label for=title>Title on the screen</label></h2><input type=text id=title maxlength=23 autocomplete=off value="${esc(cfg.title)}">
+    <h2>Test data</h2>${tick('testdata','Show made-up battery and tank readings',info.test)}
+    <p class=quiet>For trying the battery and tank pages. The screen shows TEST DATA while it's on.</p>
+    <h2>Backup</h2><div class=stack><button class=wide data-download>Download the layout</button>
+    <button class=wide data-upload>Load a layout file</button><input type=file id=file accept=".json,application/json" hidden></div>`;
+}
+
+// ---- moving between pages: the address changes, so the phone's Back button works ----
+function show(v){
+  view=v;draft=null;draftKey=null;scanOn=false;
+  if(v.startsWith('c/')&&/^c\/\d+\.\d+$/.test(v))circuitPage(v.slice(2));
+  else if(v=='add')addPage();else if(v=='battery')batteryPage();else if(v=='wifi')wifiPage();else if(v=='more')morePage();
+  else{view='';home()}
+  live();scrollTo(0,0);
+}
+const changed=()=>draft?JSON.stringify(draft)!=JSON.stringify(cfg)||Object.keys(sense).length>0:view=='more'&&$('title').value.trim()!=cfg.title;
+function readForm(){
+  if(draft){const k=get(draft,draftKey);if(k&&$('cname'))k.name=$('cname').value.trim()}
+}
+// Saves what the open page has changed. False, with a message, if it can't.
+async function leave(){
+  readForm();
+  if(!changed())return true;
   try{
-    const r=await fetch('/api/sense',{method:'POST',body:JSON.stringify({unit:id,mask:m})});
-    if(r.ok){u.sense=m;msg(`Sensing ${on?'on':'off'} for unit ${id} channel ${c}`,'ok')}
-    else{msg((await r.json()).error,'err');cb.checked=!on}
-  }catch(e){msg('Could not reach the screen','err');cb.checked=!on}
-  delete cb.dataset.busy;
+    if(draft){
+      const k=get(draft,draftKey),untouched=!get(cfg,draftKey)&&JSON.stringify({...k,name:''})==JSON.stringify({name:'',bulb:false,unit:k.unit,ch:k.ch,timer:0,confirm:false,suntimer:false,off:[],with:[]});
+      if(!k.name){
+        if(untouched&&!Object.keys(sense).length)return true;   // opened from Add, nothing entered
+        throw Error('Give it a name first');
+      }
+      if(draft.circuits.length>32)throw Error('The screen has room for 32 circuits');
+      const c=conflict(draft);if(c)throw Error(c);
+      if(JSON.stringify(draft)!=JSON.stringify(cfg)){await post('/api/config',draft);cfg=draft}
+      for(const s in sense){
+        const[u,ch]=split(s),i=unitInfo(u);if(!i||i.sense==null)continue;
+        const m=sense[s]?i.sense|1<<(ch-1):i.sense&~(1<<(ch-1));
+        if(m!=i.sense){await post('/api/sense',{unit:u,mask:m});i.sense=m}
+      }
+    }else{
+      const c={...cfg,title:$('title').value.trim()};await post('/api/config',c);cfg=c;
+    }
+    msg('Saved');return true;
+  }catch(e){msg(e.message,true);if($('undo'))$('undo').hidden=false;return false}
+}
+const hash=()=>decodeURIComponent(location.hash.slice(1));
+let leaving=false;
+async function route(){
+  if(hash()==view||leaving)return;
+  leaving=true;const ok=await leave();leaving=false;
+  if(ok)show(hash());else history.pushState(null,'','#'+view);   // stay here
+}
+addEventListener('hashchange',route);
+const back=()=>{location.hash=''};
+
+// ---- the screen's news, every 2 seconds ----
+function live(){
+  document.querySelectorAll('[data-state]').forEach(e=>{const s=stateOf(e.dataset.state);e.textContent=s;e.className='state '+s});
+  document.querySelectorAll('[data-lamp]').forEach(e=>e.className='lamp '+stateOf(e.dataset.lamp));
+  document.querySelectorAll('[data-test]').forEach(b=>{
+    const kk=b.dataset.test,s=stateOf(kk),ask=draft?$('cconfirm').checked:false,run=Date.now()<testUntil;
+    b.disabled=run||s!='off'||ask;
+    if(b.dataset.running&&!run){delete b.dataset.running;b.textContent='Test'}
+    if($('testnote'))$('testnote').textContent=ask?'Test is off for circuits that ask before switching.':s=='off'||run?'Test turns it on for 3 seconds.':'';
+  });
+  if($('warn')){
+    const ids=[...new Set([...units.map(u=>u.id),...cfg.circuits.map(k=>k.unit)])].sort((a,b)=>a-b),w=[];
+    if(!units.length)w.push('No switch units heard. Check their power and the NMEA 2000 cables.');
+    else ids.forEach(id=>{const u=unitInfo(id);
+      if(!heard(u))w.push(`Unit ${id} isn't being heard. Check its power and NMEA 2000 cable.`);
+      else if(u.duplicate)w.push(`Two units have ID ${id}. Give one of them a different ID.`)});
+    $('warn').innerHTML=w.map(t=>`<p class=warn>${t}</p>`).join('');
+  }
+  const b=info.bmv||{},f=info.wifi||{};
+  const volts=b.v!=null?`${b.v.toFixed(2)} V`:'';
+  if($('sumbmv'))$('sumbmv').textContent=!b.set?'not set up':volts||'waiting';
+  if($('sumwifi'))$('sumwifi').textContent=!f.ssid?'not joined':f.connected?f.ssid:'not in range';
+  if($('summore'))$('summore').textContent=info.test?'test data on':'';
+  if($('bmvstat')){$('bmvstat').textContent=!b.set?'Not set up.':volts?`Receiving: ${volts}, ${b.a>0?'+':''}${b.a.toFixed(2)} A`:'Waiting for the BMV. It must be within Bluetooth range.';$('bmvoff').hidden=!b.set}
+  if($('wstat')){$('wstat').textContent=!f.ssid?'Not joined to a network.':f.connected?`Joined ${f.ssid}, at ${f.host}`:`Trying to join ${f.ssid}. If this stays, check the password.`;$('wforget').hidden=!f.ssid}
+  if(view=='add'&&free().join()!=app.dataset.free&&Date.now()>testUntil)addPage();
+  if(draft)senseRow();
+}
+async function poll(){
+  try{const s=await(await fetch('/api/state')).json();units=s.units;info=s;
+    if(!cfg){cfg=s.config;show(hash())}else live();
+    if(poll.lost){poll.lost=false;msg('')}}
+  catch(e){poll.lost=true;msg("Lost contact with the screen. Is this phone still on its Wi-Fi?",true)}
+}
+async function scan(){
+  if(scanOn)return;scanOn=true;const p=$('wpick');p.innerHTML='<option value="">Looking for networks…</option>';let nets=[];
+  try{await post('/api/scan');
+    for(let i=0;i<12&&scanOn;i++){await new Promise(r=>setTimeout(r,1000));
+      try{const s=await(await fetch('/api/scan')).json();if(s.state!='scanning'){nets=s.nets;break}}catch(e){}}   // the setup network can drop out for a moment
+  }catch(e){msg(e.message,true)}
+  if(!scanOn||!$('wpick'))return;scanOn=false;
+  p.innerHTML=(nets.length?'<option value="">Choose a network</option>':'<option value="">No networks found</option>')
+    +nets.map(n=>`<option value="${esc(n.ssid)}">${esc(n.ssid)}${n.open?' (no password)':''}</option>`).join('')+'<option value="*">Another name…</option>';
 }
 
-function swapGroups(a,b){
-  [cfg.groups[a],cfg.groups[b]]=[cfg.groups[b],cfg.groups[a]];
-  cfg.circuits.forEach(k=>{if(k.group==a)k.group=b;else if(k.group==b)k.group=a});
-}
-function moveCircuit(i,dir){
-  const g=cfg.circuits[i].group;let j=i+dir;
-  while(j>=0&&j<cfg.circuits.length&&cfg.circuits[j].group!=g)j+=dir;
-  if(j<0||j>=cfg.circuits.length)return;
-  [cfg.circuits[i],cfg.circuits[j]]=[cfg.circuits[j],cfg.circuits[i]];
-}
+// ---- taps and typing ----
+let alive=0;
+function use(){if(Date.now()-alive>60000){alive=Date.now();fetch('/api/alive',{method:'POST'}).catch(()=>{})}}   // so setup doesn't close while in use
+addEventListener('input',use);addEventListener('click',use);
 
+const act=async(f,ok)=>{try{await f();if(ok)msg(ok);await poll()}catch(e){msg(e.message,true)}};
 document.addEventListener('change',e=>{
-  const t=e.target,d=t.dataset;
-  if(t.id=='title'){cfg.title=t.value.trim();mark()}
-  else if(d.g!=null){if(!t.value.trim()){t.value=cfg.groups[d.g];msg('A group needs a name','err');return}
-    cfg.groups[d.g]=t.value.trim();renderUnits();renderOrder();mark()}
-  else if(d.name!=null)setName(d.name,t.value);
-  else if(d.group!=null){circ(d.group).group=+t.value;renderOrder();mark()}
-  else if(d.bulb!=null){circ(d.bulb).bulb=t.checked;renderOrder();mark()}
-  else if(d.sense!=null)setSense(d.sense,t.checked);
-  else if(d.rule){const k=circ(d.of),l=k[d.rule];
-    if(t.checked){if(l.length>=8){t.checked=false;msg('At most 8 circuits per rule','err');return}l.push(t.value)}
-    else k[d.rule]=l.filter(r=>r!=t.value);mark()}
-  else if(d.timer!=null){const v=Math.max(0,Math.min(1440,parseInt(t.value)||0));t.value=v;circ(d.timer).timer=v;mark()}
-  else if(d.confirm!=null){circ(d.confirm).confirm=t.checked;mark()}
-  else if(d.suntimer!=null){circ(d.suntimer).suntimer=t.checked;renderOrder();mark()}
-  else if(t.id=='ul'&&t.files[0]){const f=new FileReader();f.onload=()=>{
-    try{const c=JSON.parse(f.result);if(!Array.isArray(c.groups)||!Array.isArray(c.circuits))throw 0;
-      c.circuits.forEach(k=>{k.off=k.off||[];k.with=k.with||[];k.timer=k.timer||0});
-      cfg=c;open={};renderAll();mark();msg('Layout loaded. Press Save to use it.')}
-    catch(x){msg('That file is not a layout file','err')}t.value=''};f.readAsText(t.files[0])}
+  const t=e.target,k=draft&&get(draft,draftKey);
+  if(t.id=='cbulb')k.bulb=t.checked;
+  else if(t.id=='cconfirm'){k.confirm=t.checked;live()}
+  else if(t.id=='csun')k.suntimer=t.checked;
+  else if(t.id=='csense')sense[draftKey]=t.checked;
+  else if(t.id=='rkind')ruleKind();
+  else if(t.id.startsWith('bs')){let s=0;[1,2,4,8,16].forEach(v=>{if($('bs'+v).checked)s|=v});act(()=>post('/api/bmv',{show:s}),'Saved')}
+  else if(t.id=='testdata')act(()=>post('/api/bmv',{test:t.checked}),t.checked?'Test data on':'Test data off');
+  else if(t.id=='wpick')$('wssid').hidden=t.value!='*';
+  else if(t.id=='file'&&t.files[0]){const f=new FileReader();f.onload=()=>{t.value='';loadFile(f.result)};f.readAsText(t.files[0])}
 });
-
-document.addEventListener('click',e=>{
-  const t=e.target.closest('button');if(!t)return;const d=t.dataset;
-  if(t.id=='addg'){if(cfg.groups.length<4){cfg.groups.push('Group '+(cfg.groups.length+1));renderGroups();renderUnits();renderOrder();mark()}}
-  else if(d.gup!=null){swapGroups(+d.gup,+d.gup-1);renderAll();mark()}
-  else if(d.gdn!=null){swapGroups(+d.gdn,+d.gdn+1);renderAll();mark()}
-  else if(d.gdel!=null){const i=+d.gdel;
-    if(cfg.circuits.some(k=>k.group==i)){msg('Move or hide its circuits first','err');return}
-    cfg.groups.splice(i,1);cfg.circuits.forEach(k=>{if(k.group>i)k.group--});renderAll();mark()}
-  else if(d.rules!=null){open[d.rules]=!open[d.rules];renderUnits()}
-  else if(d.dreset!=null){const [u,c]=d.dreset.split('.');drawReset({unit:+u,ch:+c})}
-  else if(t.id=='drawall'){if(confirm('Forget what every circuit draws?'))drawReset({all:true})}
-  else if(d.oup!=null){moveCircuit(+d.oup,-1);renderOrder();mark()}
-  else if(d.odn!=null){moveCircuit(+d.odn,1);renderOrder();mark()}
-  else if(t.id=='dl'){cfg.title=$('title').value.trim();
-    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,1)],{type:'application/json'}));
-    a.download='switch-panel-layout.json';document.body.appendChild(a);a.click();a.remove()}
-  else if(t.id=='save')save();
-  else if(t.id=='bmvsave'){const k=$('bmvkey').value.replace(/\s/g,'');if(!/^[0-9a-fA-F]{32}$/.test(k)){msg('The key is 32 letters and digits (0-9, a-f)','err');return}bmvSend(k)}
-  else if(t.id=='bmvoff')bmvSend('');
-  else if(t.id=='wsave'){const n=$('wssid').value.trim();if(!n){msg('Enter the network name','err');return}wifiSend(n,$('wpass').value)}
-  else if(t.id=='wforget')wifiSend('','');
-});
-
-async function save(){
-  cfg.title=$('title').value.trim();msg('Saving…');
-  try{
-    const r=await fetch('/api/config',{method:'POST',body:JSON.stringify(cfg)});
-    const j=await r.json();
-    if(r.ok){dirty=false;msg('Saved. The screen has been updated.','ok')}else msg(j.error,'err');
-  }catch(e){msg('Could not reach the screen. Nothing was saved.','err')}
+async function loadFile(text){
+  let c;
+  try{c=JSON.parse(text);if(!Array.isArray(c.circuits))throw 0;
+    c.circuits.sort((a,b)=>(a.group||0)-(b.group||0));delete c.groups;   // older files had groups: keep their order
+    c.circuits.forEach(k=>{delete k.group;k.off=k.off||[];k.with=k.with||[];k.timer=k.timer||0});
+  }catch(x){msg('That file is not a layout file',true);return}
+  if(!confirm(`Replace the layout on the screen with this file (${c.circuits.length} circuits)?`))return;
+  await act(async()=>{await post('/api/config',c);cfg=c;show(view)},'Layout loaded');
 }
+function move(kk,dir){
+  const a=cfg.circuits,i=a.findIndex(k=>key(k)==kk),light=!!a[i].bulb;let j=i+dir;
+  while(a[j]&&!!a[j].bulb!=light)j+=dir;
+  if(!a[j])return;[a[i],a[j]]=[a[j],a[i]];
+  home();live();
+  const b=document.querySelector(`[data-move="${kk}"][data-dir="${dir}"]`);if(b)b.focus();
+  clearTimeout(orderTimer);orderTimer=setTimeout(saveOrder,1200);   // once, after the last tap
+}
+async function saveOrder(){orderTimer=0;try{await post('/api/config',cfg);msg('Saved')}catch(e){msg(e.message,true)}}
 
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-load();setInterval(poll,2000);
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
+  if(d.go){if(orderTimer){clearTimeout(orderTimer);await saveOrder()}location.hash=d.go}
+  else if('back'in d)back();
+  else if('discard'in d){draft=null;sense={};view='';msg('');history.pushState(null,'','#');show('')}
+  else if(d.move)move(d.move,+d.dir);
+  else if(d.test){
+    const[unit,ch]=split(d.test);if(draft)readForm();
+    if(!get(cfg,d.test)&&!confirm("This turns on whatever is wired to this channel for 3 seconds. Is that safe?"))return;
+    try{await post('/api/test',{unit,ch});testUntil=Date.now()+4500;t.dataset.running=1;t.textContent='On…';t.disabled=true;setTimeout(live,4600)}
+    catch(x){msg(x.message,true)}
+  }
+  else if('addrule'in d)ruleForm();
+  else if('cancelrule'in d)$('rules').innerHTML=rulesHtml();
+  else if('saverule'in d){
+    readForm();const next=copy(draft),k=get(next,draftKey),kind=$('rkind').value,who=$('rwho').value;
+    if(kind=='timer'){const m=parseInt($('rmin').value);if(!(m>=1&&m<=1440)){msg('Enter 1 to 1440 minutes',true);return}k.timer=m}
+    else{
+      const from=kind=='follow'?get(next,who):k,to=kind=='follow'?draftKey:who,l=from[kind=='off'?'off':'with'];
+      if(!l.includes(to)){if(l.length>=8){msg('At most 8 circuits per rule',true);return}l.push(to)}
+      const c=conflict(next);if(c){msg(c+'. Not added.',true);return}
+    }
+    draft=next;msg('');$('rules').innerHTML=rulesHtml();
+  }
+  else if(d.unrule){const[kk,kind,r]=d.unrule.split('|'),k=get(draft,kk);if(kind=='timer')k.timer=0;else k[kind]=k[kind].filter(x=>x!=r);$('rules').innerHTML=rulesHtml()}
+  else if('remove'in d){
+    const kk=draftKey,n=nameOf(cfg,kk);if(!confirm(`Remove ${n} from the screen? Its rules go too.`))return;
+    const c=copy(cfg);c.circuits=c.circuits.filter(k=>key(k)!=kk);c.circuits.forEach(k=>{k.off=k.off.filter(r=>r!=kk);k.with=k.with.filter(r=>r!=kk)});
+    try{await post('/api/config',c);cfg=c;draft=null;sense={};view='';history.pushState(null,'','#');show('');msg(`${n} removed`)}catch(x){msg(x.message,true)}
+  }
+  else if('bmvsave'in d){const k=$('bmvkey').value.replace(/\s/g,'');if(!/^[0-9a-f]{32}$/i.test(k)){msg('The key is 32 characters: 0 to 9 and A to F',true);return}act(async()=>{await post('/api/bmv',{key:k});$('bmvkey').value=''},'Key saved')}
+  else if('bmvoff'in d){if(confirm('Turn off the battery monitor? You would need the key to set it up again.'))act(()=>post('/api/bmv',{key:''}),'Battery monitor turned off')}
+  else if('scan'in d)scan();
+  else if('join'in d){const p=$('wpick').value,ssid=p=='*'?$('wssid').value.trim():p;if(!ssid){msg('Choose a network first',true);return}
+    act(async()=>{await post('/api/wifi',{ssid,pass:$('wpass').value});$('wpass').value=''},`Joining ${ssid}`)}
+  else if('forget'in d){if(confirm('Forget this network?'))act(()=>post('/api/wifi',{ssid:'',pass:''}),'Network forgotten')}
+  else if('download'in d){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,1)],{type:'application/json'}));
+    a.download='switch-panel-layout.json';document.body.appendChild(a);a.click();a.remove()}
+  else if('upload'in d)$('file').click();
+});
+addEventListener('beforeunload',e=>{if(!cfg)return;readForm();if(changed()||orderTimer){e.preventDefault();e.returnValue=''}});
+fetch('/api/time',{method:'POST',body:JSON.stringify({t:Math.floor(Date.now()/1000)})}).catch(()=>{});
+poll();setInterval(poll,2000);
 </script></body></html>
 )HTML";

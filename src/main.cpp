@@ -64,6 +64,7 @@ struct Unit {
     bool jumper;
     uint32_t lastAsk;
     uint32_t onSince[MAX_CH];    // when each channel came on, for timers (0 = off)
+    uint32_t sawOn;              // channels seen coming on (else already on when first heard, so onSince is a guess)
     struct Src { uint8_t addr; uint32_t first, last; } src[2];   // the last two addresses heard from
     uint32_t dupUntil;           // two devices are using this ID: don't trust its reports till then
     uint8_t reason[8];           // fault reason per channel (FR_*), from the unit's fault report
@@ -134,10 +135,12 @@ static CircuitState circuit_state(int i) {
 }
 
 // A circuit that faulted keeps its FAULT tag after it's switched off, until it next
-// comes on with its output live.
+// comes on with its output live or the fault is reset from its detail card.
 static bool faultLatched[MAX_CIRCUITS];
 static uint8_t faultWhy[MAX_CIRCUITS];    // the last fault's reason, for the detail card
 static uint32_t faultAt[MAX_CIRCUITS];    // when it was first seen
+static uint32_t resetAt[MAX_CIRCUITS];    // reset while still on: forget the fault once it's off
+static const uint32_t RESET_WAIT_MS = 10000;
 
 static uint8_t unit_reason(const CircuitCfg &c) {
     const Unit *u = unit_get(c.unit, false);
@@ -152,7 +155,8 @@ static CircuitState shown_state(int i) {
         uint8_t r = unit_reason(cfg.c[i]);
         if (r != FR_NONE) faultWhy[i] = r;
     }
-    if (s == CS_ON) faultLatched[i] = false;
+    if (resetAt[i] && millis() - resetAt[i] > RESET_WAIT_MS) resetAt[i] = 0;   // it never went off
+    if (s == CS_ON || (s == CS_OFF && resetAt[i])) { faultLatched[i] = false; resetAt[i] = 0; }
     return (s == CS_OFF && faultLatched[i]) ? CS_OFF_FAULT : s;
 }
 
@@ -194,6 +198,26 @@ void on_switch(int circuit, bool on) {
     ui_set_state(circuit, on ? CS_ON : (faultLatched[circuit] ? CS_OFF_FAULT : CS_OFF));
     Log.printf("Unit %u ch %u (%s): %s%s\n", c.unit, c.ch, c.name, on ? "ON" : "OFF",
                   sent ? "" : "  [not sent, CAN down]");
+}
+
+// A fault that's still there can't just be hidden: the circuit is switched off, and the
+// fault is forgotten once the unit reports it off.
+FaultReset fault_reset_kind(int circuit) {
+    CircuitState s = shown_state(circuit);
+    return s == CS_FAULT ? FAULT_SWITCH_OFF : s == CS_OFF_FAULT ? FAULT_CLEAR : FAULT_NONE;
+}
+
+void fault_reset(int circuit) {
+    FaultReset k = fault_reset_kind(circuit);
+    if (k == FAULT_NONE) return;
+    Log.printf("%s: fault reset\n", cfg.c[circuit].name);
+    if (k == FAULT_SWITCH_OFF) {
+        resetAt[circuit] = millis() | 1;
+        on_switch(circuit, false);
+    } else {
+        faultLatched[circuit] = false;
+        ui_set_state(circuit, shown_state(circuit));
+    }
 }
 
 // ---------- rules ----------
@@ -246,6 +270,43 @@ static void rule_switch(const char *why, const char *from, CircuitRef r, bool on
     want_switch(ref_unit(r), ref_ch(r), on);
 }
 
+// ---------- channel test (setup page) ----------
+//
+// Switches a channel on for 3 seconds, to see what's wired to it. Its rules don't run.
+static struct { bool used, ending; uint8_t unit, ch; uint32_t at; } chTest;
+static const uint32_t TEST_ON_MS = 3000, TEST_END_MS = 10000;
+
+static bool under_test(uint8_t unit, uint8_t ch) { return chTest.used && chTest.unit == unit && chTest.ch == ch; }
+
+bool panel_test_channel(int unit, int ch, char *err, size_t errlen) {
+    const Unit *u = unit >= 0 && unit <= 252 ? unit_get(unit, false) : nullptr;
+    if (!u || !unit_live(u) || !u->known) { snprintf(err, errlen, "Unit %d isn't being heard", unit); return false; }
+    if (unit_dup(u)) { snprintf(err, errlen, "Two units have ID %d", unit); return false; }
+    if (ch < 1 || ch > MAX_CH || !(u->avail & (1u << (ch - 1)))) { snprintf(err, errlen, "Unit %d has no channel %d", unit, ch); return false; }
+    int i = config_find(unit, ch);
+    if (i >= 0 && cfg.c[i].confirm) { snprintf(err, errlen, "%s asks before switching, so it can't be tested", cfg.c[i].name); return false; }
+    if ((u->on | u->fault) & (1u << (ch - 1))) { snprintf(err, errlen, "It's already on"); return false; }
+    if (chTest.used) { snprintf(err, errlen, "Another test is still running"); return false; }
+    chTest = { true, false, (uint8_t)unit, (uint8_t)ch, millis() };
+    Log.printf("Test: unit %d ch %d on for 3 s\n", unit, ch);
+    cancel_pending(unit, ch);
+    if (send_switch(unit, ch, true)) return true;
+    chTest.used = false;
+    snprintf(err, errlen, "Couldn't send on NMEA 2000");
+    return false;
+}
+
+static void check_test() {
+    if (!chTest.used) return;
+    uint32_t t = millis() - chTest.at;
+    if (!chTest.ending && t >= TEST_ON_MS) {
+        chTest.ending = true;
+        want_switch(chTest.unit, chTest.ch, false);   // sent again if it doesn't go off
+    } else if (chTest.ending && t >= TEST_END_MS) {
+        chTest.used = false;
+    }
+}
+
 // A circuit came on or went off (as reported by its unit; Fault counts as on)
 static void apply_rules(int i, bool on) {
     const CircuitCfg &c = cfg.c[i];
@@ -272,162 +333,14 @@ static void check_timers() {
 
 static bool testMode = false;   // made-up battery, tanks and history; the switch stays on across restarts
 
-// ---------- what each circuit draws ----------
+// ---------- off after sunrise ----------
 //
-// When a circuit switches, the battery current from the BMV just before is compared
-// with a few seconds after. The reading is thrown away if anything else switched in
-// that time, or the current was jumping about beforehand (engine charging, autopilot
-// working). Each good reading goes into a running average, with the lowest and
-// highest, so a fridge or VHF, caught at random points in their cycle, settles on a
-// typical figure. The last 100 readings count most, so a changed bulb shows through.
-
-static const uint32_t DRAW_BEFORE_MS = 6000, DRAW_GAP_MS = 1000;      // before: 6 s to 1 s before the switch
-static const uint32_t DRAW_SETTLE_MS = 3000, DRAW_AFTER_MS = 9000;    // after: 3 s to 9 s after
-
-struct AmpSample { uint32_t at; float amps; };
-static AmpSample ampRing[48];   // every half second: 24 s
-static int ampHead = 0;
-
-struct DrawEvent { bool used; int16_t circuit; bool on; uint32_t at; };
-static DrawEvent drawEvents[8];
-static uint32_t lastSwitchAt[8];   // any switch at all, to spot two at once
-static int lastSwitchHead = 0;
-
-struct DrawSaved { uint16_t ref, n; float sum, lo, hi; };
-static DrawSaved draws[MAX_CIRCUITS];
-
-static void draws_save() { prefs.putBytes("draws", draws, sizeof(draws)); }
-
-static DrawSaved *draw_find(int circuit, bool make) {
-    uint16_t ref = make_ref(cfg.c[circuit].unit, cfg.c[circuit].ch);
-    for (DrawSaved &d : draws) if (d.n && d.ref == ref) return &d;
-    if (!make) return nullptr;
-    for (DrawSaved &d : draws) {
-        if (d.n && config_find(ref_unit(d.ref), ref_ch(d.ref)) >= 0) continue;   // in use
-        d = { ref, 0, 0, 0, 0 };
-        return &d;
-    }
-    return nullptr;
-}
-
-// Called every half second
-static void sample_amps() {
-    float v, a;
-    uint32_t age;
-    if (testMode || !bmv_reading(v, a, age) || age > 3000) return;
-    ampRing[ampHead] = { millis() | 1, a };
-    ampHead = (ampHead + 1) % (int)(sizeof(ampRing) / sizeof(ampRing[0]));
-}
-
-// Mean, lowest and highest of the samples between two times; false if too few
-static bool amps_between(uint32_t from, uint32_t to, float &mean, float &lo, float &hi) {
-    int n = 0; float sum = 0; lo = 1e9; hi = -1e9;
-    for (const AmpSample &s : ampRing) {
-        if (!s.at || (int32_t)(s.at - from) < 0 || (int32_t)(to - s.at) < 0) continue;
-        n++; sum += s.amps;
-        if (s.amps < lo) lo = s.amps;
-        if (s.amps > hi) hi = s.amps;
-    }
-    if (n < 4) return false;
-    mean = sum / n;
-    return true;
-}
-
-// A circuit's unit reported it on or off (not a fault: no output means no draw)
-static void draw_switched(int circuit, bool on, bool fault, bool alone) {
-    uint32_t now = millis();
-    lastSwitchAt[lastSwitchHead] = now | 1;
-    lastSwitchHead = (lastSwitchHead + 1) % 8;
-    if (circuit < 0 || fault || !alone || testMode || !bmv_configured()) return;
-    for (DrawEvent &e : drawEvents) {
-        if (e.used) continue;
-        e = { true, (int16_t)circuit, on, now };
-        return;
-    }
-}
-
-static void check_draws() {
-    uint32_t now = millis();
-    for (DrawEvent &e : drawEvents) {
-        if (!e.used || now - e.at < DRAW_AFTER_MS + 600) continue;
-        e.used = false;
-        if (e.circuit >= cfg.n) continue;
-        const char *name = cfg.c[e.circuit].name;
-        // Anything else switch while it was being measured?
-        bool other = false;
-        for (uint32_t t : lastSwitchAt)
-            if (t && t != (e.at | 1) && (int32_t)(t - (e.at - DRAW_BEFORE_MS)) >= 0 && (int32_t)(e.at + DRAW_AFTER_MS - t) >= 0) other = true;
-        float b, blo, bhi, a, alo, ahi;
-        if (other) { Log.printf("Draw: %s not measured (something else switched too)\n", name); continue; }
-        if (!amps_between(e.at - DRAW_BEFORE_MS, e.at - DRAW_GAP_MS, b, blo, bhi) ||
-            !amps_between(e.at + DRAW_SETTLE_MS, e.at + DRAW_AFTER_MS, a, alo, ahi)) {
-            Log.printf("Draw: %s not measured (not enough battery readings)\n", name);
-            continue;
-        }
-        if (bhi - blo > 0.3f + 0.1f * fabsf(b)) {
-            Log.printf("Draw: %s not measured (current unsteady beforehand, %.2f to %.2f A)\n", name, blo, bhi);
-            continue;
-        }
-        float draw = e.on ? b - a : a - b;   // amps: + is charging, so a load makes it fall
-        if (draw < -0.3f) {
-            Log.printf("Draw: %s not measured (current went the wrong way, %.2f A)\n", name, draw);
-            continue;
-        }
-        if (draw < 0) draw = 0;
-        DrawSaved *d = draw_find(e.circuit, true);
-        if (!d) continue;
-        if (d->n == 0) { d->lo = d->hi = draw; }
-        if (d->n >= 100) { d->sum *= 0.99f; d->n = 99; }   // the last 100 count most
-        d->sum += draw; d->n++;
-        if (draw < d->lo) d->lo = draw;
-        if (draw > d->hi) d->hi = draw;
-        draws_save();
-        Log.printf("Draw: %s %.2f A (switched %s); average now %.2f A from %u\n", name, draw,
-                   e.on ? "on" : "off", d->sum / d->n, d->n);
-    }
-}
-
-// For the card and the setup page; false if nothing measured yet
-bool circuit_draw(int circuit, float &avg, float &lo, float &hi, int &n) {
-    if (circuit < 0 || circuit >= cfg.n) return false;
-    const DrawSaved *d = draw_find(circuit, false);
-    if (!d) return false;
-    avg = d->sum / d->n; lo = d->lo; hi = d->hi; n = d->n;
-    return true;
-}
-
-// Varies: the readings spread more than half an amp and a third of the average
-static bool draw_varies(float avg, float lo, float hi) { return hi - lo > 0.5f && hi - lo > 0.33f * avg; }
-
-void panel_reset_draw(int circuit) {
-    if (circuit < 0) { memset(draws, 0, sizeof(draws)); Log.println("Draw: all readings cleared"); }
-    else if (circuit < cfg.n) {
-        if (DrawSaved *d = draw_find(circuit, false)) memset(d, 0, sizeof(*d));
-        Log.printf("Draw: %s readings cleared\n", cfg.c[circuit].name);
-    }
-    draws_save();
-}
-
-static void draws_begin() {
-    if (prefs.getBytesLength("draws") == sizeof(draws)) prefs.getBytes("draws", draws, sizeof(draws));
-}
-
-static void draws_report() {
-    for (int i = 0; i < cfg.n; i++) {
-        float avg, lo, hi; int n;
-        if (circuit_draw(i, avg, lo, hi, n)) Log.printf("%s: %.2f A average, %.2f to %.2f, %d readings\n", cfg.c[i].name, avg, lo, hi, n);
-        else Log.printf("%s: not measured yet\n", cfg.c[i].name);
-    }
-}
-
-// ---------- sunset timer ----------
-//
-// A circuit with the sunset timer (the anchor light) can switch on a set time before
-// sunset and off a set time after sunrise, every night until the timer is cancelled.
-// Sunrise and sunset come from the clock and the boat's last position, both kept through
-// a power cut, so it works with the instruments off. Switching by hand wins until the
-// next sunset or sunrise. If the screen was off at the moment, it catches up when it
-// starts, as long as it's still between the two.
+// A circuit set up for it (the anchor light) switches off 30 minutes after sunrise,
+// unless that's unticked on its card. It's switched on by hand. Sunrise comes from the
+// clock and the boat's last position, both kept through a power cut, so it works with the
+// instruments off. It switches off once a morning: turned back on after that, it stays on
+// until the next. If the screen or the switch unit had no power at the time, it catches up
+// when they're back, as long as it's before sunset.
 
 static float boatLat = NAN, boatLon = NAN;
 
@@ -457,114 +370,114 @@ static void on_position(const tN2kMsg &msg) {
     save_position(lat, lon, "NMEA 2000");
 }
 
-static const int MAX_SUN = 4;
-struct SunSaved { uint16_t ref; uint8_t armed, use_on, use_off, spare; int16_t before, after; uint32_t did_on, did_off; };
-static SunSaved sun[MAX_SUN];
+static const uint32_t AFTER_SUNRISE = 30 * 60;
+// untick: the card's box is unticked. done: the last switch-off time dealt with (UTC seconds)
+struct SunSaved { uint16_t ref; uint8_t untick, spare; uint32_t done; };
+static SunSaved sun[MAX_CIRCUITS];
 
-static SunSaved *sun_find(int circuit, bool make) {
+static void sun_save() { prefs.putBytes("sunoff", sun, sizeof(sun)); }
+
+static SunSaved *sun_find(int circuit) {
     uint16_t ref = make_ref(cfg.c[circuit].unit, cfg.c[circuit].ch);
     for (SunSaved &t : sun) if (t.ref == ref) return &t;
-    if (!make) return nullptr;
     for (SunSaved &t : sun) {
-        // A free slot, or one for a circuit no longer set up for the timer
-        int i = t.ref ? config_find(ref_unit(t.ref), ref_ch(t.ref)) : -1;
-        if (t.ref && i >= 0 && cfg.c[i].sun_timer) continue;
-        t = { ref, 0, 1, 1, 0, 30, 30, 0, 0 };
+        if (t.ref) continue;
+        t = { ref, 0, 0, hist_now() };   // a sunrise already past doesn't count
+        sun_save();
         return &t;
     }
     return nullptr;
 }
 
-static void sun_save() { prefs.putBytes("suntimer", sun, sizeof(sun)); }
-
-// The switch-on time for the evening of UTC day d, and the switch-off time the morning of d
-static bool sun_on_at(uint32_t d, const SunSaved &t, uint32_t &at) {
-    uint32_t r, s;
+// The switch-off time in the morning of UTC day d, and the sunset that follows it
+static bool sun_off_at(uint32_t d, uint32_t &off, uint32_t &sunset) {
+    uint32_t r, s, r2;
     if (!sun_rise_set(d, boatLat, boatLon, r, s)) return false;
-    at = s - t.before * 60;
-    return true;
-}
-static bool sun_off_at(uint32_t d, const SunSaved &t, uint32_t &at) {
-    uint32_t r, s;
-    if (!sun_rise_set(d, boatLat, boatLon, r, s)) return false;
-    at = r + t.after * 60;
+    off = r + AFTER_SUNRISE;
+    if (s < r && !sun_rise_set(d + 1, boatLat, boatLon, r2, s)) return false;
+    sunset = s;
     return true;
 }
 
-bool sun_timer_get(int circuit, SunTimerView &v) {
-    if (circuit < 0 || circuit >= cfg.n || !cfg.c[circuit].sun_timer) return false;
-    const SunSaved *t = sun_find(circuit, false);
-    SunSaved def = { 0, 0, 1, 1, 0, 30, 30, 0, 0 };
-    if (!t) t = &def;
-    v.armed = t->armed; v.use_on = t->use_on; v.use_off = t->use_off;
-    v.before = t->before; v.after = t->after;
-    v.next_on = v.next_off = 0;
-    uint32_t now = hist_now();
-    v.ready = now && !isnan(boatLat);
-    if (!v.ready) return true;
-    // The next of each, from today or tomorrow
-    uint32_t today = now / 86400, at;
-    for (uint32_t d = today - 1; d <= today + 2 && !v.next_on; d++) if (sun_on_at(d, *t, at) && at > now) v.next_on = at;
-    for (uint32_t d = today - 1; d <= today + 2 && !v.next_off; d++) if (sun_off_at(d, *t, at) && at > now) v.next_off = at;
+bool sun_off_get(int circuit, SunOff &v) {
+    if (circuit < 0 || circuit >= cfg.n || !cfg.c[circuit].sun_off) return false;
+    const SunSaved *t = sun_find(circuit);
+    v.ticked = t && !t->untick;
+    v.next = 0;
+    uint32_t now = hist_now(), off, sunset;
+    if (!now || isnan(boatLat)) return true;
+    for (uint32_t d = now / 86400 - 1; d <= now / 86400 + 2 && !v.next; d++)
+        if (sun_off_at(d, off, sunset) && off > now) v.next = off;
     return true;
 }
 
-bool sun_timer_armed(int circuit) {
-    if (circuit < 0 || circuit >= cfg.n || !cfg.c[circuit].sun_timer) return false;
-    const SunSaved *t = sun_find(circuit, false);
-    return t && t->armed && (t->use_on || t->use_off);
-}
-
-void sun_timer_set(int circuit, const SunTimerView &v) {
-    SunSaved *t = sun_find(circuit, true);
-    if (!t) return;
-    bool arming = v.armed && !t->armed;
-    t->armed = v.armed; t->use_on = v.use_on; t->use_off = v.use_off;
-    t->before = constrain(v.before, 0, 120); t->after = constrain(v.after, 0, 120);
-    if (arming) {
-        // Times already past don't count: it starts with the next one
-        uint32_t now = hist_now();
-        t->did_on = t->did_off = now;
-        Log.printf("Sunset timer set for %s\n", cfg.c[circuit].name);
-    } else if (!v.armed) {
-        Log.printf("Sunset timer cancelled for %s\n", cfg.c[circuit].name);
+// When a circuit that's on will go off after sunrise: by its own setting, or because it
+// follows one that will. 0 if it won't.
+uint32_t sun_goes_off(int circuit) {
+    if (circuit < 0 || circuit >= cfg.n) return 0;
+    uint32_t seen = 1u << circuit, best = 0;   // the circuit, then those it follows, and so on
+    uint8_t queue[MAX_CIRCUITS] = { (uint8_t)circuit };
+    for (int head = 0, tail = 1; head < tail; head++) {
+        int i = queue[head];
+        SunOff v;
+        if (sun_off_get(i, v) && v.ticked && v.next && (!best || v.next < best)) best = v.next;
+        CircuitRef ref = make_ref(cfg.c[i].unit, cfg.c[i].ch);
+        for (int l = 0; l < cfg.n; l++) {
+            const CircuitCfg &c = cfg.c[l];
+            if (seen & (1u << l)) continue;
+            bool leads = false;
+            for (int j = 0; j < c.n_with; j++) leads |= c.with[j] == ref;
+            const Unit *u = leads ? unit_get(c.unit, false) : nullptr;
+            if (!u || !((u->on | u->fault) & (1u << (c.ch - 1)))) continue;   // only one that's on can go off
+            seen |= 1u << l;
+            queue[tail++] = l;
+        }
     }
-    sun_save();
+    return best;
 }
 
-static void check_sun_timers() {
+void sun_off_set(int circuit, bool ticked) {
+    SunSaved *t = sun_find(circuit);
+    if (!t) return;
+    t->untick = !ticked;
+    t->done = hist_now();   // a sunrise already past doesn't count
+    sun_save();
+    Log.printf("%s: off after sunrise %s\n", cfg.c[circuit].name, ticked ? "ticked" : "unticked");
+}
+
+static void check_sun_off() {
     uint32_t now = hist_now();
+    for (SunSaved &t : sun) {   // forget circuits no longer set up for this
+        int i = t.ref ? config_find(ref_unit(t.ref), ref_ch(t.ref)) : -1;
+        if (t.ref && (i < 0 || !cfg.c[i].sun_off)) { t = {}; sun_save(); }
+    }
     if (!now || isnan(boatLat)) return;
-    uint32_t today = now / 86400;
-    for (SunSaved &t : sun) {
-        if (!t.ref || !t.armed) continue;
-        int i = config_find(ref_unit(t.ref), ref_ch(t.ref));
-        if (i < 0 || !cfg.c[i].sun_timer) continue;
-        for (uint32_t d = today - 1; d <= today; d++) {
-            uint32_t on, off_next, off, on_same;
-            // Evening of day d to the next morning: on
-            if (t.use_on && sun_on_at(d, t, on) && sun_off_at(d + 1, t, off_next) &&
-                on <= now && now < off_next && t.did_on < on) {
-                t.did_on = on;
-                sun_save();
-                Log.printf("Sunset timer: %s on\n", cfg.c[i].name);
-                want_switch(ref_unit(t.ref), ref_ch(t.ref), true);
-            }
-            // Morning of day d to that evening: off
-            if (t.use_off && sun_off_at(d, t, off) && sun_on_at(d, t, on_same) &&
-                off <= now && now < on_same && t.did_off < off) {
-                t.did_off = off;
-                sun_save();
-                Log.printf("Sunrise timer: %s off\n", cfg.c[i].name);
-                want_switch(ref_unit(t.ref), ref_ch(t.ref), false);
-            }
+    for (int i = 0; i < cfg.n; i++) {
+        const CircuitCfg &c = cfg.c[i];
+        if (!c.sun_off) continue;
+        SunSaved *t = sun_find(i);
+        if (!t || t->untick) continue;
+        const Unit *u = unit_get(c.unit, false);
+        if (!unit_live(u) || !u->known || unit_dup(u)) continue;   // wait till it can be switched
+        for (uint32_t d = now / 86400 - 1; d <= now / 86400; d++) {
+            uint32_t off, sunset;
+            if (!sun_off_at(d, off, sunset) || now < off || now >= sunset || t->done >= off) continue;
+            t->done = off;
+            sun_save();
+            uint32_t bit = 1u << (c.ch - 1);
+            if (!((u->on | u->fault) & bit)) continue;
+            // Turned on by hand since then (the time wasn't known until now): leave it on
+            if ((u->sawOn & bit) && now - (millis() - u->onSince[c.ch - 1]) / 1000 >= off) continue;
+            Log.printf("30 minutes after sunrise: %s off\n", c.name);
+            want_switch(c.unit, c.ch, false);
         }
     }
 }
 
 static void sun_begin() {
     if (prefs.isKey("lat")) { boatLat = prefs.getFloat("lat", NAN); boatLon = prefs.getFloat("lon", NAN); }
-    if (prefs.getBytesLength("suntimer") == sizeof(sun)) prefs.getBytes("suntimer", sun, sizeof(sun));
+    if (prefs.getBytesLength("sunoff") == sizeof(sun)) prefs.getBytes("sunoff", sun, sizeof(sun));
+    if (prefs.isKey("suntimer")) prefs.remove("suntimer");   // from the older sunset timer
 }
 
 static void sun_report() {
@@ -577,12 +490,10 @@ static void sun_report() {
     auto hm = [](uint32_t e, char *out) { time_t t = e; struct tm l; localtime_r(&t, &l); strftime(out, 8, "%H:%M", &l); };
     if (sun_rise_set(now / 86400, boatLat, boatLon, r, s)) { hm(r, a); hm(s, b); Log.printf("Today: sunrise %s, sunset %s\n", a, b); }
     for (int i = 0; i < cfg.n; i++) {
-        SunTimerView v;
-        if (!sun_timer_get(i, v)) continue;
-        hm(v.next_on, a); hm(v.next_off, b);
-        Log.printf("%s: timer %s; on %s at %s (%d min before sunset), off %s at %s (%d min after sunrise)\n",
-                   cfg.c[i].name, v.armed ? "set" : "not set", v.use_on ? "yes" : "no", a, v.before,
-                   v.use_off ? "yes" : "no", b, v.after);
+        SunOff v;
+        if (!sun_off_get(i, v)) continue;
+        if (v.next) hm(v.next, b); else strcpy(b, "?");
+        Log.printf("%s: off after sunrise %s, next at %s\n", cfg.c[i].name, v.ticked ? "ticked" : "unticked", b);
     }
 }
 
@@ -635,11 +546,14 @@ static void on_status(const tN2kMsg &msg) {
             if (!(changed & bit)) continue;
             bool nowOn = live & bit;
             u->onSince[ch - 1] = nowOn ? (now | 1) : 0;
+            if (nowOn) u->sawOn |= bit; else u->sawOn &= ~bit;
             int i = config_find(instance, ch);
-            draw_switched(i, nowOn, (fault | u->fault) & bit, __builtin_popcount(changed) == 1);
-            if (i >= 0) apply_rules(i, nowOn);
+            if (under_test(instance, ch)) {
+                if (!nowOn) chTest.used = false;   // it's off again: finished
+            } else if (i >= 0) apply_rules(i, nowOn);
         }
     } else {
+        u->sawOn = 0;
         for (int ch = 1; ch <= MAX_CH; ch++) u->onSince[ch - 1] = (live & (1u << (ch - 1))) ? (now | 1) : 0;
     }
 
@@ -723,8 +637,8 @@ static void on_time(const tN2kMsg &msg) {
 }
 
 int boat_tanks(TankInfo *out, int max) {
-    static const char *NAMES[] = { "FUEL", "WATER", "GREY", "LIVE WELL", "OIL", "BLACK", "PETROL" };
-    static const uint8_t ORDER[] = { 0, 6, 1, 2, 5, 4, 3 };   // fuel first, then water, then waste
+    static const char *NAMES[] = { "Fuel", "Fresh water", "Grey water", "Live well", "Oil", "Black water", "Petrol" };
+    static const uint8_t ORDER[] = { 1, 0, 6, 2, 5, 4, 3 };   // fresh water first, then fuel, then waste
     int n = 0;
     for (uint8_t type : ORDER) {
         int same = 0;
@@ -809,116 +723,76 @@ static void fmt_age(char *buf, size_t len, uint32_t ms) {
     else                  snprintf(buf, len, "%lu days", (unsigned long)(m / 1440));
 }
 
-static const char *ref_name(CircuitRef r, char *buf, size_t len) {
-    int j = config_find(ref_unit(r), ref_ch(r));
-    if (j >= 0) return cfg.c[j].name;
-    snprintf(buf, len, "unit %u ch %u", ref_unit(r), ref_ch(r));
-    return buf;
-}
-
-// What the sensing saw, and what to check, for each fault reason. Each says what was
-// measured, so the card needs no separate line about sensing.
+// What went wrong (with how long ago) and what to check, for each fault reason (FR_*).
 static const char *const WHY_TEXT[] = {
-    "Output sensing enabled, but no output voltage detected.",
-    "Output sensing enabled: output voltage was detected, then lost while switched on.",
-    "Output sensing enabled, but no output voltage detected.",
-    "Output sensing enabled: output voltage lost on several circuits at the same moment.",
-    "Output sensing enabled: switched off, but output voltage still detected.",
-    "Relay board not responding: relay state unknown.",
+    "No power at the output, %s ago",
+    "Lost power %s ago",
+    "No power when switched on, %s ago",
+    "Several circuits lost power %s ago",
+    "Still live when switched off, %s ago",
+    "Relay board stopped responding %s ago",
 };
 static const char *const CHECK_TEXT[] = {
-    "the circuit's fuse, then its relay.",
-    "the circuit's fuse, then the wiring to the load for a short.",
-    "the circuit's fuse, then the relay and the sense wire.",
-    "the feed to the fuse block: main fuse and isolator.",
-    "for a bypass fuse fitted, a stuck relay or a feed from elsewhere.",
-    "power to the switch unit, then restart it.",
+    "Check the fuse, then the relay.",
+    "Check the fuse, then the wiring for a short.",
+    "Check the fuse, then the relay and the sense wire.",
+    "Check the main fuse and the isolator.",
+    "Check for a bypass fuse, a stuck relay or another feed.",
+    "Check power to the switch unit, then restart it.",
 };
 
-void circuit_detail(int i, char *buf, size_t len) {
+void circuit_detail(int i, CircuitDetail &d) {
     const CircuitCfg &c = cfg.c[i];
     const Unit *u = unit_get(c.unit, false);
     uint32_t bit = 1u << (c.ch - 1);
     uint32_t now = millis();
     char age[32];
-    int n = snprintf(buf, len, "Unit %u, channel %u\n", c.unit, c.ch);
+    char *buf = d.text;
+    const size_t len = sizeof(d.text);
+    int n = 0;
+    buf[0] = 0;
     auto add = [&](const char *fmt, auto... a) { if (n < (int)len) n += snprintf(buf + n, len - n, fmt, a...); };
-
-    // How this channel's output is checked, for On and Off
-    const char *sense_on = "", *sense_off = "";
-    if (u && u->settingsKnown) {
-        if (u->jumper) {
-            sense_on = sense_off = "Output sensing off (jumper fitted): showing the commanded state.";
-        } else if (u->sense & bit) {
-            sense_on = "Output sensing enabled: output voltage detected.";
-            sense_off = "Output sensing enabled: no output voltage detected.";
-        } else {
-            sense_on = sense_off = "Output sensing off: showing the commanded state.";
-        }
-    }
+    auto state = [&](const char *fmt, auto... a) { snprintf(d.state, sizeof(d.state), fmt, a...); };
+    snprintf(d.where, sizeof(d.where), "Unit %u, channel %u", c.unit, c.ch);
 
     CircuitState s = shown_state(i);
     uint8_t why = faultWhy[i] < 6 ? faultWhy[i] : 0;
+    d.problem = s != CS_ON && s != CS_OFF;
     switch (s) {
         case CS_NOSIGNAL:
-            if (u && u->lastSeen) { fmt_age(age, sizeof(age), now - u->lastSeen); add("No signal from unit %u for %s.\n", c.unit, age); }
-            else add("Unit %u hasn't been heard on the bus.\n", c.unit);
+            if (u && u->lastSeen) { fmt_age(age, sizeof(age), now - u->lastSeen); state("No signal for %s", age); }
+            else state("Unit %u not heard yet", c.unit);
             add("Check the switch unit's power and its NMEA 2000 cable.\n");
             break;
         case CS_DUPLICATE:
-            add("Two devices are reporting unit %u (addresses %u and %u).\n", c.unit, u->src[0].addr, u->src[1].addr);
-            add("Give one of them a different ID.\n");
+            state("Two units have ID %u", c.unit);
+            add("They're at addresses %u and %u. Give one of them a different ID.\n", u->src[0].addr, u->src[1].addr);
             break;
         case CS_FAULT:
-            fmt_age(age, sizeof(age), now - faultAt[i]);
-            add("FAULT, %s ago.\n%s\nCheck %s\n", age, WHY_TEXT[why], CHECK_TEXT[why]);
-            break;
         case CS_OFF_FAULT:
             fmt_age(age, sizeof(age), now - faultAt[i]);
-            add("Off. Faulted when last on, %s ago:\n%s\nCheck %s\n", age, WHY_TEXT[why], CHECK_TEXT[why]);
+            state(WHY_TEXT[why], age);
+            add("%s\n", CHECK_TEXT[why]);
             break;
         case CS_BYPASS:
-            add("BYPASS. %s\nSwitching it off from here won't cut the power.\nCheck %s\n", WHY_TEXT[FR_BYPASS], CHECK_TEXT[FR_BYPASS]);
+            state("Bypassed: still live");
+            add("Switching it off from here won't cut the power.\n%s\n", CHECK_TEXT[FR_BYPASS]);
             break;
         case CS_ON:
-            if (u && u->onSince[c.ch - 1]) { fmt_age(age, sizeof(age), now - u->onSince[c.ch - 1]); add("On for %s.\n", age); }
-            else add("On.\n");
-            if (*sense_on) add("%s\n", sense_on);
+            if (u && u->onSince[c.ch - 1]) { fmt_age(age, sizeof(age), now - u->onSince[c.ch - 1]); state("On for %s", age); }
+            else state("On");
             break;
         default:
-            add("Off.\n");
-            if (*sense_off) add("%s\n", sense_off);
+            state("Off");
     }
 
-    if (c.timer_min) {
-        uint32_t since = u ? u->onSince[c.ch - 1] : 0;
-        uint32_t limit = c.timer_min * 60000UL;
-        if (since && (s == CS_ON || s == CS_FAULT) && now - since < limit) {
+    if (c.timer_min && u && (s == CS_ON || s == CS_FAULT)) {
+        uint32_t since = u->onSince[c.ch - 1], limit = c.timer_min * 60000UL;
+        if (since && now - since < limit) {
             fmt_age(age, sizeof(age), limit - (now - since));
             add("Switches off in %s.\n", age);
-        } else {
-            add("Switches off after %u min on.\n", c.timer_min);
         }
     }
-    // What it draws, learned from the battery monitor each time it switches
-    if (bmv_configured()) {
-        float avg, lo, hi; int dn;
-        if (!circuit_draw(i, avg, lo, hi, dn)) add("Draw not measured yet: it's learned each time this switches.\n");
-        else if (draw_varies(avg, lo, hi)) add("Draws %.1f to %.1f A, average %.1f A (%d reading%s).\n", lo, hi, avg, dn, dn == 1 ? "" : "s");
-        else add("Draws about %.1f A (%d reading%s).\n", avg, dn, dn == 1 ? "" : "s");
-    }
-    char nb[24];
-    if (c.n_off) {
-        add("Turns off: ");
-        for (int j = 0; j < c.n_off; j++) add("%s%s", j ? ", " : "", ref_name(c.off[j], nb, sizeof(nb)));
-        add(".\n");
-    }
-    if (c.n_with) {
-        add("Comes on and off with it: ");
-        for (int j = 0; j < c.n_with; j++) add("%s%s", j ? ", " : "", ref_name(c.with[j], nb, sizeof(nb)));
-        add(".\n");
-    }
-    if (c.confirm) add("Asks before switching.\n");
     while (n > 0 && n <= (int)len && buf[n - 1] == '\n') buf[--n] = 0;   // no blank line at the end
 }
 
@@ -1004,30 +878,29 @@ void panel_state_json(String &out) {
     w["ip"] = net_ip();
     w["host"] = net_host();
     d["test"] = testMode;
-    JsonArray dr = d["draws"].to<JsonArray>();
-    for (int i = 0; i < cfg.n; i++) {
-        float avg, lo, hi; int n;
-        JsonObject o = dr.add<JsonObject>();
-        char k[12];
-        snprintf(k, sizeof(k), "%u.%u", cfg.c[i].unit, cfg.c[i].ch);
-        o["c"] = k;
-        if (!circuit_draw(i, avg, lo, hi, n)) continue;
-        o["n"] = n;
-        o["avg"] = roundf(avg * 100) / 100;
-        o["lo"] = roundf(lo * 100) / 100;
-        o["hi"] = roundf(hi * 100) / 100;
-        o["varies"] = draw_varies(avg, lo, hi);
-    }
     serializeJson(d, out);
 }
 
 bool panel_apply_config(const String &json, char *err, size_t errlen) {
-    if (!config_from_json(json.c_str(), json.length(), cfg, err, errlen)) return false;
+    static PanelCfg next;   // static: too big for the stack
+    if (!config_from_json(json.c_str(), json.length(), next, err, errlen)) return false;
+    if (!config_rules_ok(next, err, errlen)) return false;
+    // Fault marks stay with their circuit when the order changes
+    bool latched[MAX_CIRCUITS] = {};
+    uint8_t why[MAX_CIRCUITS] = {};
+    uint32_t at[MAX_CIRCUITS] = {};
+    for (int i = 0; i < next.n; i++) {
+        int j = config_find(next.c[i].unit, next.c[i].ch);
+        if (j >= 0) { latched[i] = faultLatched[j]; why[i] = faultWhy[j]; at[i] = faultAt[j]; }
+    }
+    cfg = next;
     if (!config_save()) { snprintf(err, errlen, "Couldn't save to the screen's memory"); return false; }
-    Log.printf("Layout saved: %u circuits in %u groups\n", cfg.n, cfg.n_groups);
+    Log.printf("Layout saved: %u circuits\n", cfg.n);
     memset(tappedAt, 0, sizeof(tappedAt));
-    memset(faultLatched, 0, sizeof(faultLatched));
-    memset(faultWhy, 0, sizeof(faultWhy));
+    memset(resetAt, 0, sizeof(resetAt));
+    memcpy(faultLatched, latched, sizeof(latched));
+    memcpy(faultWhy, why, sizeof(why));
+    memcpy(faultAt, at, sizeof(at));
     ui_rebuild();
     refresh_states();
     return true;
@@ -1109,7 +982,6 @@ void run_command(const char *line) {
     else if (!strcmp(line, "memory")) print_memory("now");
     else if (!strcmp(line, "restart")) { Log.println("Restarting"); delay(200); ESP.restart(); }
     else if (!strcmp(line, "sun")) sun_report();
-    else if (!strcmp(line, "draws")) draws_report();
     else if (!strncmp(line, "position ", 9)) {
         float la, lo;
         if (sscanf(line + 9, "%f %f", &la, &lo) == 2) { save_position(la, lo, "a command"); sun_report(); }
@@ -1149,7 +1021,7 @@ void run_command(const char *line) {
         }, 1200, NULL);
         (void)t;
     }
-    else if (line[0]) Log.println("Commands: test on, test off, memory, restart, swipetest, pagetest, idletest, sun, position <lat> <lon>, draws");
+    else if (line[0]) Log.println("Commands: test on, test off, memory, restart, swipetest, pagetest, idletest, sun, position <lat> <lon>");
 }
 
 static void serial_commands() {
@@ -1207,7 +1079,7 @@ void setup() {
     if (prefs.isKey("bmvkey")) bmv_begin(prefs.getString("bmvkey", "").c_str());
     hist_begin();
     sun_begin();
-    draws_begin();
+    prefs.remove("draws");   // readings kept by the old current learning
     if (uint32_t t = board_rtc_read()) hist_set_time(t, "the clock chip");
     else Log.println("Clock chip not set yet (or no coin cell)");
     if (prefs.getBool("test", false)) panel_set_test(true);
@@ -1230,9 +1102,8 @@ void loop() {
         lastTick = millis();
         refresh_states();   // catches units going quiet
         check_timers();
-        check_sun_timers();
-        sample_amps();
-        check_draws();
+        check_sun_off();
+        check_test();
         check_pending();
         test_tick();
         update_battery();

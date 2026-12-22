@@ -2,15 +2,15 @@
 #include "panel_config.h"
 #include "board.h"
 #include "pages.h"
+#include "waves.h"
 #include <lvgl.h>
 #include <lvgl_private.h>   // the touch's pressed object, to cancel it when a swipe starts
 #include <string.h>
-#include <ctype.h>
 #include <time.h>
 
-// Landscape switch panel: a header bar with the title and a settings gear, then
-// up to 4 groups of switches. The groups are laid out automatically from the
-// saved layout (see layout() below).
+// Landscape switch panel: a header bar with the title and a settings gear, then the
+// switches: the lights in one block, everything else in another, laid out
+// automatically (see layout() below).
 //
 // Works on both screens: every size below is written for the 4.3B (800 x 480) and
 // scaled from the actual screen height, so the 5B (1024 x 600) gets the same layout
@@ -20,7 +20,13 @@
 // with a dark overlay over the whole screen.
 // Night mode: dim red colours throughout.
 
+LV_FONT_DECLARE(panel_font_bold_16);
+LV_FONT_DECLARE(panel_font_bold_20);
+LV_FONT_DECLARE(panel_font_bold_24);
+LV_FONT_DECLARE(panel_font_bold_30);
 LV_FONT_DECLARE(panel_font_24);
+LV_IMAGE_DECLARE(bulb_icon_s);
+LV_IMAGE_DECLARE(bulb_icon_l);
 LV_FONT_DECLARE(panel_font_28);
 LV_FONT_DECLARE(panel_font_30);
 LV_FONT_DECLARE(panel_font_36);
@@ -28,58 +34,68 @@ LV_FONT_DECLARE(panel_font_44);
 
 // Fonts for each screen size
 struct Fonts {
-    const lv_font_t *light;     // names on tiles with a bulb above
-    const lv_font_t *text;      // other switch names, settings text
-    const lv_font_t *icon;      // the bulb on bulb tiles
-    const lv_font_t *heading;   // group headings, title, "Settings", setup captions
+    const lv_font_t *name;      // switch names, battery reading in the header
+    const lv_font_t *name_s;    // switch names when there are too many to fit at the usual size
+    const lv_image_dsc_t *bulb; // the bulb above a light's name
+    const lv_font_t *light;     // detail card text
+    const lv_font_t *text;      // settings text
+    const lv_font_t *heading;   // smaller text on cards and pages
     const lv_font_t *gear;      // settings gear in the header
-    const lv_font_t *small;     // FAULT and NO SIGNAL tags
+    const lv_font_t *small;     // tags under a switch's name
 };
 static const Fonts FONTS_SMALL = {   // 800 x 480
-    &panel_font_24, &panel_font_28, &panel_font_36, &lv_font_montserrat_20, &lv_font_montserrat_28,
-    &lv_font_montserrat_14,
+    &panel_font_bold_24, &panel_font_bold_20, &bulb_icon_s, &panel_font_24, &panel_font_28, &lv_font_montserrat_20, &lv_font_montserrat_28,
+    &panel_font_bold_16,
 };
 static const Fonts FONTS_LARGE = {   // 1024 x 600
-    &panel_font_30, &panel_font_36, &panel_font_44, &lv_font_montserrat_24, &lv_font_montserrat_36,
-    &lv_font_montserrat_20,
+    &panel_font_bold_30, &panel_font_bold_24, &bulb_icon_l, &panel_font_30, &panel_font_36, &lv_font_montserrat_24, &lv_font_montserrat_36,
+    &panel_font_bold_20,
 };
 static const Fonts *F = &FONTS_SMALL;
+static const lv_font_t *f_name;   // the size in use: F->name, or F->name_s if that's too big
 
 // ---------- colours ----------
 
 struct Palette {
-    uint32_t bg, bar, off, off_text, on, on_text, label, accent, fault, fault_text, fault_border, timer;
+    uint32_t bg, wave, card, off, line, off_text, on, on_text, accent, label, fault, fault_text, fault_border, knob;
+    uint8_t wave_strength;
 };
 static const Palette DAY = {
-    0x0B0F14,   // bg
-    0x141A21,   // header bar and settings panel
-    0x1E252E,   // switch off
-    0xA9B4C0,   // text on an off switch
-    0x2FB24C,   // switch on
+    0x070F0E,   // background
+    0x7FB5AD,   // wave lines on it, faint (see wave_strength)
+    0x101C1A,   // pop-up cards: darker than their buttons, which are the "off" colour
+    0x1E312F,   // switch off
+    0x3B5956,   // thin outline round switches that are off, tiles and cards
+    0xE6EEEB,   // light text: just off white, the same everywhere
+    0x22903E,   // switch on, sliders and ticks: a deep green
     0x000000,   // text on an on switch
-    0x6F7C8A,   // group headings
-    0x2FB24C,   // slider and toggle
-    0xA93226,   // switch in fault
-    0xFFFFFF,   // text on a fault
-    0xFF6B5A,   // fault outline
-    0xF2A93B,   // a timer is set: amber outline and tag
+    0xFFB45C,   // battery bar and graphs: amber
+    0x9DB1AD,   // quieter text: captions on cards and pages
+    0xC4302B,   // switch in fault
+    0xE6EEEB,   // text on a fault
+    0xFF7A78,   // fault outline and warnings
+    0xE6EEEB,   // slider and toggle knobs
+    33,
 };
 // Night: all red, to keep night vision. On, Off and Fault differ in brightness and
 // pattern too, not just shade, so they can be told apart at a glance and with red-green
 // colour blindness (checked: On/Off 3:1; Fault has stripes and a bright outline).
 static const Palette NIGHT = {
     0x000000,
-    0x0A0202,
+    0xB03A30,   // waves
+    0x0A0202,   // cards
     0x140404,   // off
+    0x3A0C0C,   // outline
     0xB03A30,   // text on off
     0xB4231A,   // on: clearly brighter than off
     0x000000,   // text on on
+    0xB4231A,
     0x7A2020,
-    0x8B1A1A,
     0x4A0B08,   // fault: darker than on, with bright stripes
     0xFF8A70,
     0xFF3020,
-    0xE07040,   // timer: orange-red, plain (no stripes)
+    0xC03A30,
+    38,
 };
 
 // ---------- spacing ----------
@@ -88,35 +104,36 @@ static const Palette NIGHT = {
 static int W = 800, H = 480;   // actual screen size, set in ui_create()
 static int px(int v) { return (v * H + 240) / 480; }
 
-static int BAR_H;        // header bar                              44
-static int M;            // margin round the edge                   20
-static int M_TOP;        // gap under the header bar                12
-static int G;            // gap between buttons                     14
-static int SG;           // gap between groups in a column          18
-static int SPLIT;        // gap between columns of groups           30
-static int HH;           // group heading height                    26
+static int BAR_H;        // header                                  56
+static int M;            // margin at the sides                     28
+static int M_TOP;        // gap under the header                    14
+static int M_BOT;        // margin at the bottom, with the page dots 40
+static int G;            // gap between buttons and panels          21
+static int GB;           // gap between the lights and the rest     32
+static int PAD;          // least space either side of a name       9
+static int ICON_GAP;     // between the bulb and the name           8
 
 static void set_spacing() {
-    BAR_H = px(52);
-    M = px(20);
-    M_TOP = px(12);
-    G = px(14);
-    SG = px(18);
-    SPLIT = px(30);
-    HH = px(26);
+    BAR_H = px(56);
+    M = px(28);
+    M_TOP = px(14);
+    M_BOT = px(40);
+    G = px(21);
+    GB = px(32);
+    PAD = px(9);
+    ICON_GAP = px(8);
 }
 
 static const int MIN_BRIGHTNESS = 20;
-static const char *BULB = "💡";
 
 // ---------- state ----------
 
 static CircuitState st[MAX_CIRCUITS];
 static lv_obj_t *btns[MAX_CIRCUITS];
-static lv_obj_t *tags[MAX_CIRCUITS];   // FAULT / NO SIGNAL label on each switch
-static bool tag_big[MAX_CIRCUITS];     // tag has a line under the name (else a small corner tag)
-static lv_obj_t *timer_tags[MAX_CIRCUITS];   // "TIMER" in the corner while a sunset timer is set
-static bool timer_shown[MAX_CIRCUITS];
+static lv_obj_t *tags[MAX_CIRCUITS];   // FAULT / NO SIGNAL, under the name on each switch
+static bool tag_big[MAX_CIRCUITS];     // room for the words (else just a mark)
+static lv_obj_t *timer_tags[MAX_CIRCUITS];   // "OFF 08:02", same place, while it's on and will switch off after sunrise
+static uint32_t timer_shown[MAX_CIRCUITS];    // the time each shows, 0 = hidden
 static lv_obj_t *alert_lbl = nullptr;  // warning in the header bar
 static char alert_text[96];
 static lv_obj_t *batt_lbl = nullptr;   // battery reading in the header bar, same place
@@ -139,21 +156,19 @@ static lv_timer_t *setup_timer = nullptr;
 static lv_obj_t *confirm = nullptr;    // "Turn X on?" dialog, when open
 
 // Shared styles, so night mode can recolour everything at once
-static lv_style_t st_screen, st_bar, st_btn, st_btn_on, st_btn_timer, st_tag_timer, st_btn_fault, st_btn_offfault, st_tag_fault, st_btn_nosig, st_label, st_card,
+static lv_style_t st_screen, st_bar, st_dot, st_edge, st_test, st_btn, st_btn_on, st_btn_fault, st_btn_offfault, st_tag_fault, st_btn_nosig, st_label, st_card,
                   st_slider_main, st_slider_ind, st_knob;
 
 // ---------- palette ----------
 
-// Diagonal hazard stripes over a fault: a cue that doesn't depend on seeing red.
+// Diagonal stripes over a fault at night, when everything is red. By day a fault is
+// plain red, and the word FAULT is the cue that doesn't depend on seeing red.
 static const int STRIPE = 16;   // tile size; the stripes repeat seamlessly across tiles
 static uint8_t stripe_px[STRIPE * STRIPE * 4];
 static lv_image_dsc_t stripes;
 
-// Day: dark bands over the red. Night: bright red bands, as dark bands wouldn't show
-// on the dark night fault colour.
-static void make_stripes(bool night_mode) {
-    uint8_t r = night_mode ? 0xFF : 0, g = night_mode ? 0x30 : 0, b = night_mode ? 0x20 : 0;
-    uint8_t a = night_mode ? 70 : 110;
+static void make_stripes() {
+    const uint8_t r = 0xFF, g = 0x30, b = 0x20, a = 70;
     for (int y = 0; y < STRIPE; y++) {
         for (int x = 0; x < STRIPE; x++) {
             uint8_t *p = &stripe_px[(y * STRIPE + x) * 4];   // B, G, R, A
@@ -172,33 +187,44 @@ static void make_stripes(bool night_mode) {
     stripes.data = stripe_px;
 }
 
+static void sync_bulb(lv_obj_t *btn);
+
 static void apply_palette() {
     const Palette &p = night ? NIGHT : DAY;
-    make_stripes(night);
-    lv_image_cache_drop(&stripes);
+    const lv_image_dsc_t *waves = waves_draw(W, H, p.bg, p.wave, p.wave_strength);
+    if (waves) lv_image_cache_drop(waves);
+    lv_style_set_bg_image_src(&st_screen, waves);
     lv_style_set_bg_color(&st_screen, lv_color_hex(p.bg));
-    lv_style_set_bg_color(&st_bar, lv_color_hex(p.bar));
     lv_style_set_text_color(&st_bar, lv_color_hex(p.off_text));
+    lv_style_set_bg_color(&st_dot, lv_color_hex(p.off_text));
+    lv_style_set_bg_color(&st_edge, lv_color_hex(p.line));   // as dark as the outlines
+    lv_style_set_text_color(&st_test, lv_color_hex(p.accent));
     lv_style_set_bg_color(&st_btn, lv_color_hex(p.off));
+    lv_style_set_border_color(&st_btn, lv_color_hex(p.line));
     lv_style_set_text_color(&st_btn, lv_color_hex(p.off_text));
     lv_style_set_bg_color(&st_btn_on, lv_color_hex(p.on));
+    lv_style_set_border_color(&st_btn_on, lv_color_hex(p.on));
     lv_style_set_text_color(&st_btn_on, lv_color_hex(p.on_text));
     lv_style_set_bg_color(&st_btn_fault, lv_color_hex(p.fault));
     lv_style_set_text_color(&st_btn_fault, lv_color_hex(p.fault_text));
-    lv_style_set_border_color(&st_btn_fault, lv_color_hex(p.fault_border));
-    lv_style_set_border_color(&st_btn_offfault, lv_color_hex(p.fault_border));
-    lv_style_set_border_color(&st_btn_timer, lv_color_hex(p.timer));
-    lv_style_set_bg_color(&st_tag_timer, lv_color_hex(p.timer));
+    lv_style_set_border_color(&st_btn_fault, lv_color_hex(p.fault));
+    lv_style_set_outline_color(&st_btn_fault, lv_color_hex(p.fault_border));
+    // Faded but solid: waves showing through a button make it look tilted
+    lv_style_set_bg_color(&st_btn_nosig, lv_color_mix(lv_color_hex(p.off), lv_color_hex(p.bg), LV_OPA_40));
+    lv_style_set_bg_image_opa(&st_btn_fault, night ? LV_OPA_COVER : LV_OPA_TRANSP);
+    lv_style_set_outline_width(&st_btn_fault, night ? px(3) : 0);
+    lv_style_set_outline_color(&st_btn_offfault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_tag_fault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_label, lv_color_hex(p.label));
-    lv_style_set_bg_color(&st_card, lv_color_hex(p.bar));
-    lv_style_set_border_color(&st_card, lv_color_hex(p.off));
+    lv_style_set_bg_color(&st_card, lv_color_hex(p.card));
+    lv_style_set_border_color(&st_card, lv_color_hex(p.line));
     lv_style_set_text_color(&st_card, lv_color_hex(p.off_text));
     lv_style_set_bg_color(&st_slider_main, lv_color_hex(p.off));
-    lv_style_set_bg_color(&st_slider_ind, lv_color_hex(p.accent));
-    lv_style_set_bg_color(&st_knob, lv_color_hex(night ? 0xC03A30 : 0xE8EDF2));
-    pages_palette(night, p.bg, p.off, p.off_text, p.label, p.on, p.fault_border);
+    lv_style_set_bg_color(&st_slider_ind, lv_color_hex(p.on));
+    lv_style_set_bg_color(&st_knob, lv_color_hex(p.knob));
+    pages_palette(night, p.bg, p.card, p.off, p.line, p.off_text, p.label, p.accent, p.on_text, p.fault_border);
     lv_obj_report_style_change(NULL);
+    for (lv_obj_t *b : btns) if (b) sync_bulb(b);
 }
 
 static void apply_brightness() {
@@ -209,40 +235,37 @@ static void init_styles() {
     lv_style_init(&st_screen);
 
     lv_style_init(&st_bar);
-    lv_style_set_bg_opa(&st_bar, LV_OPA_COVER);
     lv_style_set_radius(&st_bar, 0);
     lv_style_set_border_width(&st_bar, 0);
     lv_style_set_pad_all(&st_bar, 0);
 
+    lv_style_init(&st_edge);
+    lv_style_set_bg_opa(&st_edge, LV_OPA_COVER);
+    lv_style_init(&st_dot);
+    lv_style_set_bg_opa(&st_dot, LV_OPA_COVER);
+    lv_style_init(&st_test);
+
     lv_style_init(&st_btn);
     lv_style_set_bg_opa(&st_btn, LV_OPA_COVER);
-    lv_style_set_radius(&st_btn, px(10));
+    lv_style_set_radius(&st_btn, px(8));
+    lv_style_set_border_width(&st_btn, 1);
     lv_style_set_shadow_width(&st_btn, 0);
-    lv_style_set_pad_all(&st_btn, px(4));
 
     lv_style_init(&st_btn_on);
 
-    lv_style_init(&st_btn_timer);      // a sunset timer is set: thick outline
-    lv_style_set_border_width(&st_btn_timer, px(4));
-    lv_style_init(&st_tag_timer);      // and a "TIMER" tag in the corner
-    lv_style_set_bg_opa(&st_tag_timer, LV_OPA_COVER);
-    lv_style_set_text_color(&st_tag_timer, lv_color_black());
-    lv_style_set_radius(&st_tag_timer, px(6));
-    lv_style_set_pad_hor(&st_tag_timer, px(6));
-    lv_style_set_pad_ver(&st_tag_timer, px(2));
-
+    // Outlines drawn just inside the edge, as a thicker border would move the name
     lv_style_init(&st_btn_fault);
-    lv_style_set_border_width(&st_btn_fault, px(3));
-    make_stripes(false);
+    lv_style_set_outline_pad(&st_btn_fault, -px(3));
+    make_stripes();
     lv_style_set_bg_image_src(&st_btn_fault, &stripes);
     lv_style_set_bg_image_tiled(&st_btn_fault, true);
 
     lv_style_init(&st_btn_offfault);   // off, but faulted last time it was on: red outline
-    lv_style_set_border_width(&st_btn_offfault, px(3));
+    lv_style_set_outline_width(&st_btn_offfault, px(3));
+    lv_style_set_outline_pad(&st_btn_offfault, -px(3));
     lv_style_init(&st_tag_fault);      // FAULT tag on an off switch: red text
 
     lv_style_init(&st_btn_nosig);   // greyed out
-    lv_style_set_bg_opa(&st_btn_nosig, LV_OPA_40);
     lv_style_set_text_opa(&st_btn_nosig, LV_OPA_50);
 
     lv_style_init(&st_label);
@@ -250,7 +273,7 @@ static void init_styles() {
     lv_style_init(&st_card);
     lv_style_set_bg_opa(&st_card, LV_OPA_COVER);
     lv_style_set_radius(&st_card, px(14));
-    lv_style_set_border_width(&st_card, 2);
+    lv_style_set_border_width(&st_card, 1);
     lv_style_set_pad_all(&st_card, px(24));
 
     lv_style_init(&st_slider_main);
@@ -285,15 +308,6 @@ static lv_obj_t *make_backdrop() {
     return b;
 }
 
-static lv_obj_t *card_title(lv_obj_t *card, const char *text) {
-    lv_obj_t *title = lv_label_create(card);
-    lv_label_set_text(title, text);
-    lv_obj_add_style(title, &st_label, 0);
-    lv_obj_set_style_text_font(title, F->heading, 0);
-    lv_obj_set_style_text_letter_space(title, px(2), 0);
-    return title;
-}
-
 static lv_obj_t *card_button(lv_obj_t *parent, const char *text, int w, lv_event_cb_t cb, void *user) {
     lv_obj_t *b = lv_button_create(parent);
     lv_obj_remove_style_all(b);
@@ -306,6 +320,27 @@ static lv_obj_t *card_button(lv_obj_t *parent, const char *text, int w, lv_event
     lv_obj_center(l);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
     return b;
+}
+
+static void set_hidden(lv_obj_t *o, bool hidden) {
+    if (hidden) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The top of a card: its name, and an X to close it
+static void card_header(lv_obj_t *card, const char *text, lv_event_cb_t close) {
+    lv_obj_t *row = lv_obj_create(card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *l = lv_label_create(row);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_font(l, F->text, 0);
+    lv_obj_set_flex_grow(l, 1);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_t *x = card_button(row, LV_SYMBOL_CLOSE, px(60), close, NULL);
+    lv_obj_set_height(x, px(52));
+    lv_obj_set_style_text_font(lv_obj_get_child(x, 0), F->heading, 0);
 }
 
 // ---------- confirm dialog ----------
@@ -351,6 +386,16 @@ static void open_confirm(int idx, bool on) {
 
 static void open_detail(int idx);
 
+// The bulb takes the colour and fading of the switch's text. LVGL doesn't pass an
+// image's colour down from its button, so this is called whenever the state changes.
+static void sync_bulb(lv_obj_t *btn) {
+    lv_obj_t *img = lv_obj_get_child_by_type(btn, 0, &lv_image_class);
+    if (!img) return;
+    lv_obj_set_style_image_recolor(img, lv_obj_get_style_text_color(btn, 0), 0);
+    lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+    lv_obj_set_style_image_opa(img, lv_obj_get_style_text_opa(btn, 0), 0);
+}
+
 static void switch_event(lv_event_t *e) {
     lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
@@ -362,202 +407,146 @@ static void switch_event(lv_event_t *e) {
 
 // ---------- detail card (press and hold a switch) ----------
 
-static int sun_idx = -1;   // the circuit whose sunset timer the open card shows
-
 static void close_detail() {
-    sun_idx = -1;
     if (detail_card) { lv_obj_delete_async(detail_card); detail_card = nullptr; }
 }
 
-// The sunset timer section (circuits set up for it, e.g. the anchor light)
-static SunTimerView sun_v;
-static lv_obj_t *sun_on_btn, *sun_off_btn, *sun_on_lbl, *sun_off_lbl, *sun_set_lbl;
-
-static void sun_show() {
-    if (sun_idx < 0) return;
-    SunTimerView fresh;
-    if (sun_timer_get(sun_idx, fresh)) { sun_v.next_on = fresh.next_on; sun_v.next_off = fresh.next_off; }
-    auto hm = [](uint32_t e, char *out) {
-        if (!e) { strcpy(out, "--:--"); return; }
-        time_t t = e; struct tm l; localtime_r(&t, &l); strftime(out, 8, "%H:%M", &l);
-    };
-    char t[8], buf[48];
-    hm(sun_v.next_on, t);
-    snprintf(buf, sizeof(buf), "On at %s", t);
-    lv_label_set_text(lv_obj_get_child(sun_on_btn, 0), buf);
-    snprintf(buf, sizeof(buf), "%d min before sunset", sun_v.before);
-    lv_label_set_text(sun_on_lbl, buf);
-    hm(sun_v.next_off, t);
-    snprintf(buf, sizeof(buf), "Off at %s", t);
-    lv_label_set_text(lv_obj_get_child(sun_off_btn, 0), buf);
-    snprintf(buf, sizeof(buf), "%d min after sunrise", sun_v.after);
-    lv_label_set_text(sun_off_lbl, buf);
-    if (sun_v.use_on) lv_obj_add_state(sun_on_btn, LV_STATE_CHECKED); else lv_obj_remove_state(sun_on_btn, LV_STATE_CHECKED);
-    if (sun_v.use_off) lv_obj_add_state(sun_off_btn, LV_STATE_CHECKED); else lv_obj_remove_state(sun_off_btn, LV_STATE_CHECKED);
-    lv_label_set_text(sun_set_lbl, sun_v.armed ? "Cancel timer" : "Set timer");
-}
-
-static void sun_changed() {
-    if (!sun_v.use_on && !sun_v.use_off) sun_v.armed = false;   // nothing left to do
-    sun_timer_set(sun_idx, sun_v);
-    sun_show();
-}
-
-// One line: [On at 15:32]  30 min before sunset  [-] [+]
-static lv_obj_t *sun_row(lv_obj_t *card, bool on_row, lv_obj_t **lbl) {
+// "Turn off 30 mins after sunrise": the whole row can be tapped
+static void sun_row(lv_obj_t *card, int idx, const SunOff &v) {
     lv_obj_t *row = lv_obj_create(card);
     lv_obj_remove_style_all(row);
-    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_size(row, LV_PCT(100), px(60));
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, px(12), 0);
-    lv_obj_t *b = card_button(row, "", px(210), [](lv_event_t *e) {
-        bool on_row = lv_event_get_user_data(e) != nullptr;
-        if (on_row) sun_v.use_on = !sun_v.use_on; else sun_v.use_off = !sun_v.use_off;
-        sun_changed();
-    }, on_row ? (void *)1 : nullptr);
-    lv_obj_add_style(b, &st_btn_on, LV_STATE_CHECKED);
-    lv_obj_set_height(b, px(52));
-    *lbl = lv_label_create(row);
-    lv_obj_set_style_text_font(*lbl, F->light, 0);
-    lv_obj_set_flex_grow(*lbl, 1);
-    static const char *SIGN[] = { "-", "+" };
-    for (int k = 0; k < 2; k++) {
-        lv_obj_t *pm = card_button(row, SIGN[k], px(60), [](lv_event_t *e) {
-            intptr_t u = (intptr_t)lv_event_get_user_data(e);
-            int step = (u & 1) ? 10 : -10;
-            int &m = (u & 2) ? sun_v.before : sun_v.after;
-            m = m + step < 0 ? 0 : m + step > 120 ? 120 : m + step;
-            sun_changed();
-        }, (void *)(intptr_t)(k | (on_row ? 2 : 0)));
-        lv_obj_set_height(pm, px(52));
-    }
-    return b;
+    lv_obj_set_style_pad_column(row, px(14), 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *box = lv_obj_create(row);
+    lv_obj_remove_style_all(box);
+    lv_obj_add_style(box, &st_btn, 0);
+    lv_obj_add_style(box, &st_btn_on, LV_STATE_CHECKED);
+    lv_obj_set_style_radius(box, px(6), 0);
+    lv_obj_set_size(box, px(36), px(36));
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_state(box, LV_STATE_CHECKED, v.ticked);
+    lv_obj_t *tick = lv_label_create(box);
+    lv_label_set_text(tick, LV_SYMBOL_OK);
+    lv_obj_set_style_text_font(tick, F->heading, 0);
+    lv_obj_center(tick);
+    set_hidden(tick, !v.ticked);
+
+    lv_obj_t *l = lv_label_create(row);
+    lv_label_set_text(l, "Turn off 30 mins after sunrise");
+    lv_obj_set_style_text_font(l, F->light, 0);
+
+    lv_obj_add_event_cb(row, [](lv_event_t *e) {
+        lv_obj_t *box = lv_obj_get_child((lv_obj_t *)lv_event_get_current_target(e), 0);
+        bool on = !lv_obj_has_state(box, LV_STATE_CHECKED);
+        lv_obj_set_state(box, LV_STATE_CHECKED, on);
+        set_hidden(lv_obj_get_child(box, 0), !on);
+        sun_off_set((int)(intptr_t)lv_event_get_user_data(e), on);
+    }, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
 }
 
 static void open_detail(int idx) {
     if (idx < 0 || idx >= cfg.n) return;
     close_detail();
-    sun_idx = -1;
-    bool has_sun = sun_timer_get(idx, sun_v);
     detail_card = make_backdrop();
     lv_obj_add_event_cb(detail_card, [](lv_event_t *e) {
         if (lv_event_get_target(e) == lv_event_get_current_target(e)) close_detail();
     }, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *card = make_card(detail_card, px(has_sun ? 720 : 600));
-    // Scrolls if it's ever taller than the screen
-    lv_obj_set_style_max_height(card, H - px(16), 0);
-    lv_obj_add_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-    card_title(card, cfg.c[idx].name);
-    static char text[512];
-    circuit_detail(idx, text, sizeof(text));
-    lv_obj_t *l = lv_label_create(card);
-    lv_label_set_text(l, text);
-    lv_obj_set_style_text_font(l, F->light, 0);
-    lv_obj_set_style_text_line_space(l, px(4), 0);
-    lv_obj_set_width(l, LV_PCT(100));
-    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_t *card = make_card(detail_card, px(520));
+    card_header(card, cfg.c[idx].name, [](lv_event_t *) { close_detail(); });
 
-    if (has_sun) {
-        lv_obj_t *h = card_title(card, "TIMER");
-        lv_obj_set_style_margin_top(h, px(6), 0);
-        if (!sun_v.ready) {
-            lv_obj_t *n = lv_label_create(card);
-            lv_label_set_text(n, "Needs the time and the boat's position from the chartplotter once. "
-                                 "Both are kept after that, with the instruments off.");
-            lv_obj_set_style_text_font(n, F->light, 0);
-            lv_obj_set_width(n, LV_PCT(100));
-            lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
-        } else {
-            sun_idx = idx;
-            sun_on_btn = sun_row(card, true, &sun_on_lbl);
-            sun_off_btn = sun_row(card, false, &sun_off_lbl);
-        }
+    CircuitDetail d;
+    circuit_detail(idx, d);
+    auto line = [&](const char *text, const lv_font_t *font) {
+        lv_obj_t *l = lv_label_create(card);
+        lv_label_set_text(l, text);
+        lv_obj_set_style_text_font(l, font, 0);
+        lv_obj_set_width(l, LV_PCT(100));
+        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+        return l;
+    };
+    lv_obj_t *state = line(d.state, F->light);
+    if (d.problem) lv_obj_add_style(state, &st_tag_fault, 0);
+    if (d.text[0]) line(d.text, F->heading);
+    if (d.problem) lv_obj_add_style(line(d.where, F->heading), &st_label, 0);
+
+    // At most one button
+    FaultReset reset = fault_reset_kind(idx);
+    if (reset != FAULT_NONE) {
+        card_button(card, reset == FAULT_SWITCH_OFF ? "Switch off" : "Reset fault", LV_PCT(100), [](lv_event_t *e) {
+            int idx = (int)(intptr_t)lv_event_get_user_data(e);
+            close_detail();
+            fault_reset(idx);
+        }, (void *)(intptr_t)idx);
     }
 
-    lv_obj_t *row = lv_obj_create(card);
-    lv_obj_remove_style_all(row);
-    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, sun_idx >= 0 ? LV_FLEX_ALIGN_SPACE_BETWEEN : LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    if (sun_idx >= 0) {
-        lv_obj_t *set = card_button(row, "", px(260), [](lv_event_t *) {
-            sun_v.armed = !sun_v.armed;
-            if (sun_v.armed && !sun_v.use_on && !sun_v.use_off) sun_v.use_on = sun_v.use_off = true;
-            sun_changed();
-        }, NULL);
-        sun_set_lbl = lv_obj_get_child(set, 0);
-        sun_show();
+    SunOff v;
+    if (sun_off_get(idx, v)) {
+        sun_row(card, idx, v);
+        if (!v.next) lv_obj_add_style(line("Needs the time and position from the chartplotter once.", F->heading), &st_label, 0);
     }
-    card_button(row, "Close", px(220), [](lv_event_t *) { close_detail(); }, NULL);
 }
 
-static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool icon_above) {
+static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool bulb) {
     const CircuitCfg &c = cfg.c[idx];
     lv_obj_t *btn = lv_button_create(scr);
     lv_obj_remove_style_all(btn);
     lv_obj_add_style(btn, &st_btn, 0);
     lv_obj_add_style(btn, &st_btn_on, LV_STATE_CHECKED);
-    lv_obj_add_style(btn, &st_btn_timer, LV_STATE_USER_4);   // before the fault styles, so their outline wins
     lv_obj_add_style(btn, &st_btn_fault, LV_STATE_USER_1);
     lv_obj_add_style(btn, &st_btn_offfault, LV_STATE_USER_2);
     lv_obj_add_style(btn, &st_btn_nosig, LV_STATE_USER_3);   // no signal / duplicate: not LV_STATE_DISABLED, so press and hold still works
-    lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
+    static lv_color_filter_dsc_t darker;   // pressed: darker, not see-through
+    lv_color_filter_dsc_init(&darker, [](const lv_color_filter_dsc_t *, lv_color_t c, lv_opa_t o) { return lv_color_darken(c, o); });
+    lv_obj_set_style_color_filter_dsc(btn, &darker, LV_STATE_PRESSED);
+    lv_obj_set_style_color_filter_opa(btn, LV_OPA_20, LV_STATE_PRESSED);
     lv_obj_set_pos(btn, x, y);
     lv_obj_set_size(btn, w, h);
     // Not LV_OBJ_FLAG_CHECKABLE: a tap toggles in switch_event, so a press and hold
     // (the detail card) doesn't switch the circuit.
 
-    const lv_font_t *font = icon_above ? F->light : F->text;
-    if (icon_above && c.bulb) {
-        // Bulb on top, name underneath
-        lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_row(btn, px(6), 0);
-        lv_obj_t *icon = lv_label_create(btn);
-        lv_label_set_text(icon, BULB);
-        lv_obj_set_style_text_font(icon, F->icon, 0);
-    } else {
-        lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    }
-    char text[NAME_LEN + 8];
-    snprintf(text, sizeof(text), "%s%s", (c.bulb && !icon_above) ? "💡 " : "", c.name);
-    lv_obj_t *lbl = lv_label_create(btn);
-    lv_label_set_text(lbl, text);
-    lv_obj_set_style_text_font(lbl, font, 0);
-    lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(lbl, w - px(12));
-    lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
-
-    // FAULT / NO SIGNAL tag, hidden until needed. Under the name if the button is tall
-    // enough for another line, otherwise small in the top corner.
-    lv_obj_t *tag = lv_label_create(btn);
-    const lv_font_t *tag_font = F->heading;
-    int need = 2 * px(4) + lv_font_get_line_height(font) + px(4) + lv_font_get_line_height(tag_font);
-    if (icon_above && c.bulb) need += lv_font_get_line_height(F->icon) + px(6);
-    tag_big[idx] = h >= need;
-    if (tag_big[idx]) {
-        lv_obj_set_style_text_font(tag, tag_font, 0);
-        lv_obj_set_style_margin_top(tag, px(4), 0);
-    } else {
-        lv_obj_add_flag(tag, LV_OBJ_FLAG_FLOATING);
-        lv_obj_set_style_text_font(tag, F->small, 0);
-        lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -px(4), px(2));
-    }
-    lv_obj_add_flag(tag, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
 
-    // "TIMER" in the top left corner while a sunset timer is set
-    lv_obj_t *tt = lv_label_create(btn);
-    lv_obj_add_style(tt, &st_tag_timer, 0);
-    lv_obj_add_flag(tt, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_style_text_font(tt, F->small, 0);
-    lv_label_set_text(tt, LV_SYMBOL_LOOP " TIMER");
-    lv_obj_align(tt, LV_ALIGN_TOP_LEFT, px(4), px(4));
-    lv_obj_add_flag(tt, LV_OBJ_FLAG_HIDDEN);
-    timer_tags[idx] = tt;
-    timer_shown[idx] = false;
+    // In the middle: the name, with a light's bulb above it. Everything is placed by
+    // hand, so a tag appearing under the name doesn't move them.
+    const int name_h = lv_font_get_line_height(f_name), tag_h = lv_font_get_line_height(F->small);
+    const int bulb_h = bulb ? (int)F->bulb->header.h + ICON_GAP : 0;
+    int name_y = (h - bulb_h - name_h) / 2 + bulb_h;
+    if (bulb) name_y = min(name_y, h - tag_h - name_h);   // always leave room for a tag under a light's name
+    const int tag_y = min(name_y + name_h, h - px(2) - tag_h);   // under the name, tucked up a little if it's tight
+    tag_big[idx] = tag_y >= name_y + name_h - px(2);
+    if (bulb) {
+        lv_obj_t *icon = lv_image_create(btn);
+        lv_image_set_src(icon, F->bulb);
+        lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, name_y - bulb_h - 1);   // 1: the border
+        sync_bulb(btn);
+    }
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_label_set_text(lbl, c.name);
+    lv_obj_set_style_text_font(lbl, f_name, 0);
+    lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_size(lbl, w - 2 * PAD, name_h);
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
+    lv_obj_align(lbl, LV_ALIGN_TOP_MID, 0, name_y - 1);
+
+    // Both tags are hidden until needed, and never show together. With no room under
+    // the name they go in the top corner.
+    auto add_tag = [&]() {
+        lv_obj_t *t = lv_label_create(btn);
+        lv_label_set_text(t, "");
+        lv_obj_set_style_text_font(t, F->small, 0);
+        if (tag_big[idx]) lv_obj_align(t, LV_ALIGN_TOP_MID, 0, tag_y - 1);
+        else              lv_obj_align(t, LV_ALIGN_TOP_RIGHT, -px(6), px(3));
+        lv_obj_add_flag(t, LV_OBJ_FLAG_HIDDEN);
+        return t;
+    };
+    lv_obj_t *tag = add_tag();   // FAULT, NO SIGNAL
+    timer_tags[idx] = add_tag();   // "OFF 08:02" while it's on and will switch off after sunrise
+    timer_shown[idx] = 0;
 
     lv_obj_add_event_cb(btn, switch_event, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)idx);
     lv_obj_add_event_cb(btn, [](lv_event_t *e) {
@@ -568,49 +557,32 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
     st[idx] = CS_OFF;
 }
 
-static void add_heading(lv_obj_t *scr, const char *name, int x, int y, int w) {
-    char up[NAME_LEN];
-    int i = 0;
-    for (; name[i] && i < NAME_LEN - 1; i++) up[i] = toupper((unsigned char)name[i]);
-    up[i] = 0;
-    lv_obj_t *lbl = lv_label_create(scr);
-    lv_label_set_text(lbl, up);
-    lv_obj_add_style(lbl, &st_label, 0);
-    lv_obj_set_style_text_font(lbl, F->heading, 0);
-    lv_obj_set_style_text_letter_space(lbl, px(2), 0);
-    lv_obj_set_width(lbl, w);
-    lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(lbl, x + px(2), y);
-}
-
 // ---------- automatic layout ----------
 //
-// The groups keep their order and are placed in columns, left to right; a column
-// can hold several groups one above the other. Every way of splitting the groups
-// into columns, and every number of button columns (1-4) within each, is tried.
-// Each column gets the width its names need, and spare width goes to bulb tiles.
-// The winner is the layout whose smallest button is biggest, without cutting any
-// name short or making a button too short to tap; ties go to squarer buttons.
-// A layout with fewer columns wins if its buttons are at least 90 % as big. Groups with a bulb on every circuit get bulb-above tiles if tall enough.
+// Always the same design: the lights on the left, everything else on the right, each in
+// list order. Every number of button columns (1-4) in each is tried. They get half the
+// width each if every name fits, or else each gets the width its names need and the
+// spare goes to the lights. The winner is the layout whose smallest button is biggest,
+// without cutting a name short, losing the lights' bulbs or making a button too short to
+// tap; ties go to full rows and squarer buttons.
 
-struct GroupBox {
-    int g, n;
+static const int MAX_BLOCKS = 2;
+
+struct Block {
+    int n;
     int items[MAX_CIRCUITS];
     int need;      // narrowest button that fits the longest name
-    bool icons;    // every circuit has a bulb
+    bool lights;
 };
 
 struct Layout {
     int ncol;
-    int start[MAX_GROUPS + 1];   // first group of each column, then k
-    int cc[MAX_GROUPS];          // button columns in each column
-    int colw[MAX_GROUPS], tw[MAX_GROUPS], rowh[MAX_GROUPS];
+    int start[MAX_BLOCKS + 1];   // first block of each column, then k
+    int cc[MAX_BLOCKS];          // button columns in each column
+    int colw[MAX_BLOCKS], tw[MAX_BLOCKS], rowh[MAX_BLOCKS];
     int smallest;                // smallest button side (negative if something doesn't fit)
     int score;                   // smallest, then squareness
 };
-
-static const int ICON_MIN_H = 88;   // tall enough for a bulb above the name (scaled)
-static const int MAX_ROW_H = 170;   // buttons no taller than this (scaled)
 
 static int text_width(const char *s, const lv_font_t *f) {
     lv_point_t p;
@@ -618,74 +590,68 @@ static int text_width(const char *s, const lv_font_t *f) {
     return p.x;
 }
 
-static bool evaluate(const GroupBox *gb, int k, Layout &L, int top) {
-    const int availW = W - 2 * M - (L.ncol - 1) * SPLIT;
-    const int colH = H - top - M;
-    // Each column first gets the width its names need; any width left over goes to
-    // the columns of bulb tiles (or to all, if there are none).
-    int minw[MAX_GROUPS], extraw[MAX_GROUPS], total = 0, extra_sum = 0;
+// Shortest light button with room for its bulb
+static int bulb_height() { return (int)F->bulb->header.h + ICON_GAP + lv_font_get_line_height(f_name) + px(8); }
+
+static bool evaluate(const Block *bl, int k, Layout &L, int top) {
+    const int availW = W - 2 * M - (L.ncol - 1) * GB;
+    const int colH = H - top - M_BOT;
+    int minw[MAX_BLOCKS], total = 0;
+    bool halves = true;
     for (int j = 0; j < L.ncol; j++) {
         int need = 0, maxn = 0;
-        bool icons = false;
-        for (int g = L.start[j]; g < L.start[j + 1]; g++) {
-            need = max(need, gb[g].need);
-            maxn = max(maxn, gb[g].n);
-            icons |= gb[g].icons;
+        for (int b = L.start[j]; b < L.start[j + 1]; b++) {
+            need = max(need, bl[b].need);
+            maxn = max(maxn, bl[b].n);
         }
         if (L.cc[j] > maxn) return false;   // more button columns than buttons
         minw[j] = L.cc[j] * need + (L.cc[j] - 1) * G;
         total += minw[j];
-        extraw[j] = icons ? L.cc[j] : 0;
-        extra_sum += extraw[j];
+        if (minw[j] > availW / L.ncol) halves = false;
     }
-    if (!extra_sum) for (int j = 0; j < L.ncol; j++) { extraw[j] = minw[j]; extra_sum += minw[j]; }
     for (int j = 0; j < L.ncol; j++) {
-        if (total <= availW) L.colw[j] = minw[j] + (availW - total) * extraw[j] / extra_sum;
-        else                 L.colw[j] = availW * minw[j] / total;   // too narrow: everything shrinks
+        if (halves)              L.colw[j] = j ? availW - L.colw[0] : availW / L.ncol;
+        else if (total > availW) L.colw[j] = availW * minw[j] / total;   // too narrow: everything shrinks
+        else                     L.colw[j] = minw[j] + (bl[L.start[j]].lights ? availW - total : 0);
     }
 
-    int smallest = INT32_MAX, diff = 0;
+    int smallest = INT32_MAX, diff = 0, empty = 0;
     for (int j = 0; j < L.ncol; j++) {
         L.tw[j] = (L.colw[j] - (L.cc[j] - 1) * G) / L.cc[j];
-        int ng = L.start[j + 1] - L.start[j], R = 0;
-        for (int g = L.start[j]; g < L.start[j + 1]; g++) R += (gb[g].n + L.cc[j] - 1) / L.cc[j];
-        int rowh = (colH - ng * HH - (ng - 1) * SG - (R - ng) * G) / R;
-        L.rowh[j] = min(rowh, px(MAX_ROW_H));
-        for (int g = L.start[j]; g < L.start[j + 1]; g++) {
+        int R = 0;
+        for (int b = L.start[j]; b < L.start[j + 1]; b++) R += (bl[b].n + L.cc[j] - 1) / L.cc[j];
+        for (int b = L.start[j]; b < L.start[j + 1]; b++) empty += (L.cc[j] - bl[b].n % L.cc[j]) % L.cc[j];
+        L.rowh[j] = (colH - (R - 1) * G) / R;
+        for (int b = L.start[j]; b < L.start[j + 1]; b++) {
             int s = min(L.tw[j], L.rowh[j]);
-            if (L.tw[j] < gb[g].need) s = L.tw[j] - gb[g].need - 10000;   // a name won't fit
+            if (L.tw[j] < bl[b].need) s = L.tw[j] - bl[b].need - 10000;   // a name won't fit
+            if (bl[b].lights && L.rowh[j] < bulb_height()) s -= 5000;      // no room for bulbs
             if (L.rowh[j] < px(36)) s -= 20000;                            // too short to tap: worse
             smallest = min(smallest, s);
             diff = max(diff, abs(L.tw[j] - L.rowh[j]));
         }
     }
-    // Biggest smallest button first; between equals, the squarest buttons
+    // Biggest smallest button first; between equals, full rows and square buttons
     L.smallest = smallest;
-    L.score = smallest * 1000 - min(999, diff);
+    L.score = smallest * 1000 - min(999, diff + empty * px(60));
     return true;
 }
 
 static void layout(lv_obj_t *scr, int top) {
-    static GroupBox gb[MAX_GROUPS];
+    f_name = F->name;
+    const int g = G, gb = GB;   // the usual gaps, put back at the end
+    int step = 0;   // 1: smaller names, 2: smaller gaps too
+again:
+    static Block bl[MAX_BLOCKS];
     int k = 0;
-    for (int g = 0; g < cfg.n_groups; g++) {
-        GroupBox &b = gb[k];
-        b.g = g;
+    for (int light = 1; light >= 0; light--) {
+        Block &b = bl[k];
         b.n = 0;
-        b.icons = true;
-        for (int i = 0; i < cfg.n; i++) {
-            if (cfg.c[i].group != g) continue;
-            b.items[b.n++] = i;
-            if (!cfg.c[i].bulb) b.icons = false;
-        }
-        if (!b.n) continue;   // empty groups aren't shown
+        b.lights = light;
+        for (int i = 0; i < cfg.n; i++) if (cfg.c[i].bulb == (bool)light) b.items[b.n++] = i;
+        if (!b.n) continue;
         b.need = 0;
-        for (int i = 0; i < b.n; i++) {
-            const CircuitCfg &c = cfg.c[b.items[i]];
-            char text[NAME_LEN + 8];
-            snprintf(text, sizeof(text), "%s%s", (c.bulb && !b.icons) ? "💡 " : "", c.name);
-            b.need = max(b.need, text_width(text, b.icons ? F->light : F->text) + px(12));
-        }
+        for (int i = 0; i < b.n; i++) b.need = max(b.need, text_width(cfg.c[b.items[i]].name, f_name) + 2 * PAD + 1);
         k++;
     }
 
@@ -699,59 +665,52 @@ static void layout(lv_obj_t *scr, int top) {
         return;
     }
 
-    // The best layout for each number of columns
-    static Layout bycols[MAX_GROUPS + 1];
-    for (int n = 0; n <= MAX_GROUPS; n++) bycols[n].score = INT32_MIN;
-    for (int mask = 0; mask < (1 << (k - 1)); mask++) {
-        {
-            Layout L;
-            L.ncol = 0;
-            L.start[L.ncol++] = 0;
-            for (int b = 0; b < k - 1; b++) if (mask & (1 << b)) L.start[L.ncol++] = b + 1;
-            L.start[L.ncol] = k;
-            int combos = 1;
-            for (int j = 0; j < L.ncol; j++) combos *= 4;
-            for (int combo = 0; combo < combos; combo++) {
-                int t = combo;
-                for (int j = 0; j < L.ncol; j++) { L.cc[j] = t % 4 + 1; t /= 4; }
-                if (evaluate(gb, k, L, top) && L.score > bycols[L.ncol].score) bycols[L.ncol] = L;
-            }
-        }
-    }
-    // Fewer columns win if their buttons are nearly as big (90 %): it keeps related
-    // groups together, as in the original layout (nav above domestic).
-    int top_small = INT32_MIN, top_n = 1;
-    for (int n = 1; n <= k; n++) {
-        if (bycols[n].score == INT32_MIN) continue;
-        if (bycols[n].smallest > top_small) top_small = bycols[n].smallest;
-        if (bycols[n].score > bycols[top_n].score || bycols[top_n].score == INT32_MIN) top_n = n;
-    }
-    Layout best = bycols[top_n];   // nothing fits well: the best there is
-    if (top_small > 0) {
-        for (int n = 1; n <= k; n++) {
-            if (bycols[n].score != INT32_MIN && bycols[n].smallest * 100 >= top_small * 90) { best = bycols[n]; break; }
-        }
+    // Side by side, with the best number of button columns in each
+    Layout best;
+    best.score = INT32_MIN;
+    int combos = k == 1 ? 4 : 16;
+    for (int combo = 0; combo < combos; combo++) {
+        Layout L;
+        L.ncol = k;
+        for (int j = 0; j <= k; j++) L.start[j] = j;
+        L.cc[0] = combo % 4 + 1;
+        L.cc[1] = combo / 4 + 1;
+        if (evaluate(bl, k, L, top) && L.score > best.score) best = L;
     }
 
+    // Names cut short, or thin buttons: try again with smaller names, then smaller gaps
+    int thin = INT32_MAX;
+    for (int j = 0; j < best.ncol; j++) thin = min(thin, best.rowh[j]);
+    if (step < 2 && (best.smallest < 0 || thin < px(52))) {
+        step++;
+        f_name = F->name_s;
+        if (step == 2) { G = px(14); GB = px(24); }
+        goto again;
+    }
+
+    const int bulb_h = bulb_height();
+    // Buttons fill their column exactly, so every page ends on the same line: spare
+    // pixels are shared out, and the gaps are all the same.
+    const int colH = H - top - M_BOT;
     int x = M;
     for (int j = 0; j < best.ncol; j++) {
-        int y = top;
-        for (int g = best.start[j]; g < best.start[j + 1]; g++) {
-            const GroupBox &b = gb[g];
-            add_heading(scr, cfg.groups[b.g], x, y, best.colw[j]);
-            y += HH;
-            bool icon_above = b.icons && best.rowh[j] >= px(ICON_MIN_H);
-            int cc = best.cc[j];
-            for (int i = 0; i < b.n; i++) {
-                int r = i / cc, c = i % cc;
-                add_switch(scr, b.items[i], x + c * (best.tw[j] + G), y + r * (best.rowh[j] + G),
-                           best.tw[j], best.rowh[j], icon_above);
+        int cc = best.cc[j], R = 0, row = 0;
+        for (int b = best.start[j]; b < best.start[j + 1]; b++) R += (bl[b].n + cc - 1) / cc;
+        auto edge = [](int k, int n, int size) { return k * (size + G) / n; };   // where the k-th of n starts
+        for (int b = best.start[j]; b < best.start[j + 1]; b++) {
+            const Block &bk = bl[b];
+            bool bulb = bk.lights && best.rowh[j] >= bulb_h;
+            for (int i = 0; i < bk.n; i++) {
+                int r = row + i / cc, c = i % cc;
+                int bx = edge(c, cc, best.colw[j]), by = edge(r, R, colH);
+                add_switch(scr, bk.items[i], x + bx, top + by, edge(c + 1, cc, best.colw[j]) - bx - G,
+                           edge(r + 1, R, colH) - by - G, bulb);
             }
-            int rows = (b.n + cc - 1) / cc;
-            y += rows * best.rowh[j] + (rows - 1) * G + SG;
+            row += (bk.n + cc - 1) / cc;
         }
-        x += best.colw[j] + SPLIT;
+        x += best.colw[j] + GB;
     }
+    G = g; GB = gb;
 }
 
 // ---------- settings panel ----------
@@ -780,7 +739,6 @@ static lv_obj_t *settings_row(lv_obj_t *card, const char *text) {
     lv_obj_set_size(row, LV_PCT(100), px(64));
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_right(row, px(18), 0);   // room for the slider knob at 100 %
     lv_obj_t *lbl = lv_label_create(row);
     lv_label_set_text(lbl, text);
     lv_obj_set_style_text_font(lbl, F->text, 0);
@@ -800,10 +758,11 @@ void ui_open_settings() {
     }, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *card = make_card(settings, px(560));
-    card_title(card, "Settings");
+    card_header(card, "Settings", [](lv_event_t *) { close_settings(); });
 
     // Brightness
     lv_obj_t *row = settings_row(card, "Brightness");
+    lv_obj_set_style_pad_right(row, px(18), 0);   // room for the slider knob at 100 %
     lv_obj_t *slider = lv_slider_create(row);
     lv_obj_remove_style_all(slider);
     lv_obj_add_style(slider, &st_slider_main, LV_PART_MAIN);
@@ -839,10 +798,6 @@ void ui_open_settings() {
     lv_label_set_text(arrow, LV_SYMBOL_RIGHT);
     lv_obj_set_style_text_font(arrow, F->heading, 0);
     lv_obj_add_event_cb(row, [](lv_event_t *) { close_settings(); open_setup(); }, LV_EVENT_CLICKED, NULL);
-
-    // Done
-    lv_obj_t *done = card_button(card, "Done", LV_PCT(100), [](lv_event_t *) { close_settings(); }, NULL);
-    (void)done;
 }
 
 // ---------- circuit setup panel ----------
@@ -864,10 +819,10 @@ void ui_close_setup() {
     on_setup_close();
 }
 
-static lv_obj_t *qr_block(lv_obj_t *parent, const char *data, const char *caption) {
+static lv_obj_t *qr_block(lv_obj_t *parent, const char *data, const char *caption, int32_t w) {
     lv_obj_t *col = lv_obj_create(parent);
     lv_obj_remove_style_all(col);
-    lv_obj_set_size(col, px(330), LV_SIZE_CONTENT);
+    lv_obj_set_size(col, w, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(col, px(8), 0);
@@ -882,6 +837,7 @@ static lv_obj_t *qr_block(lv_obj_t *parent, const char *data, const char *captio
 
     lv_obj_t *l = lv_label_create(col);
     lv_label_set_text(l, caption);
+    lv_obj_set_width(l, LV_PCT(100));   // long names wrap instead of being cut off
     lv_obj_set_style_text_font(l, F->heading, 0);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     return col;
@@ -893,7 +849,7 @@ static void open_setup() {
     lv_obj_t *card = make_card(setup_panel, px(740));
     lv_obj_set_style_pad_all(card, px(16), 0);
     lv_obj_set_style_pad_row(card, px(8), 0);
-    card_title(card, "Set up circuits");
+    card_header(card, "Set up circuits", [](lv_event_t *) { ui_close_setup(); });
 
     if (!on_setup_open()) {
         lv_obj_t *l = lv_label_create(card);
@@ -906,17 +862,17 @@ static void open_setup() {
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-        static char wifi[96], cap1[96], cap2[96];
+        static char wifi[128], cap1[128], cap2[192];
         if (setup_home_wifi()) {
             // Already on your Wi-Fi: one code, for the page
             snprintf(cap2, sizeof(cap2), "Open the setup page\n%s\nYour phone must be on %s", setup_url(), setup_home_wifi());
-            qr_block(row, setup_url(), cap2);
+            qr_block(row, setup_url(), cap2, LV_PCT(100));
         } else {
         snprintf(wifi, sizeof(wifi), "WIFI:T:WPA;S:%s;P:%s;;", setup_ssid(), setup_password());
         snprintf(cap1, sizeof(cap1), "1. Join the Wi-Fi\n%s\nPassword %s", setup_ssid(), setup_password());
         snprintf(cap2, sizeof(cap2), "2. Open the setup page\n%s", setup_url());
-        qr_block(row, wifi, cap1);
-        qr_block(row, setup_url(), cap2);
+        qr_block(row, wifi, cap1, px(330));
+        qr_block(row, setup_url(), cap2, px(330));
         }
 
         units_lbl = lv_label_create(card);
@@ -925,8 +881,6 @@ static void open_setup() {
         refresh_units(nullptr);
         setup_timer = lv_timer_create(refresh_units, 1000, NULL);
     }
-
-    card_button(card, "Done", LV_PCT(100), [](lv_event_t *) { ui_close_setup(); }, NULL);
 }
 
 // ---------- the panel ----------
@@ -951,130 +905,172 @@ static int current_page() {
 int ui_current_page() { return current_page(); }
 
 // ---------- page swipe ----------
-// Swiping pulls a skeleton of the next page (its boxes, no text) over the top of the
-// current one. Only the skeleton moves, and flat boxes are quick to draw, so it keeps
-// up with the finger. Once it lands, the real page is shown in one go.
+// Swiping draws the next page over the current one, from the side the finger comes
+// from. Only the strip that has just been uncovered is drawn at each step: the rest is
+// already on the glass. The page itself is swapped at once, without telling LVGL to
+// redraw it, so there is nothing left to draw when the swipe ends.
 
-static lv_obj_t *sheet = nullptr;   // the sliding skeleton, under the header bar
-static int sheet_target = -1;       // page the skeleton belongs to; -1 when none
-static bool sheet_from_right = true;   // which side the sheet comes in from
-static int32_t sheet_x = 0;         // where the sheet is (LVGL only works out positions when it draws)
+static lv_obj_t *edge_line = nullptr;   // thin line at the edge of the page coming in
+static int swipe_target = -1;        // page coming in; -1 when none
+static int swipe_from = 0;           // page it covers
+static int swipe_shown = 0;          // the one of the two that strips are drawn from
+static bool from_right = true;       // which side it comes in from
+static int32_t swipe_x = 0;          // how far it has to go: W to 0 from the right, -W to 0 from the left
+static bool strip_pending = false;   // a strip is waiting to be drawn
+static bool strip_mine = false;      // this redraw request is a strip
+static bool drawing = false;         // LVGL is drawing now
+static bool missed = false;          // something else changed during the swipe: redrawn at the end
+static lv_area_t missed_area;
+static bool turned = false;          // it has gone back on itself: see swipe_end
 
-// Copy the boxes of a page onto the sheet: same places, colours, corners and borders
-static void skeleton_copy(lv_obj_t *from, lv_obj_t *page, int depth) {
-    uint32_t n = lv_obj_get_child_count(from);
-    for (uint32_t i = 0; i < n; i++) {
-        lv_obj_t *o = lv_obj_get_child(from, i);
-        if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue;
-        lv_opa_t bg = lv_obj_get_style_bg_opa(o, LV_PART_MAIN);
-        int32_t bw = lv_obj_get_style_border_width(o, LV_PART_MAIN);
-        lv_opa_t bo = lv_obj_get_style_border_opa(o, LV_PART_MAIN);
-        if (bg > LV_OPA_10 || (bw > 0 && bo > LV_OPA_10)) {
-            lv_area_t a, pa;
-            lv_obj_get_coords(o, &a);
-            lv_obj_get_coords(page, &pa);
-            lv_obj_t *r = lv_obj_create(sheet);
-            lv_obj_remove_style_all(r);
-            lv_obj_remove_flag(r, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-            lv_obj_set_pos(r, a.x1 - pa.x1, a.y1 - pa.y1 - BAR_H);
-            lv_obj_set_size(r, lv_area_get_width(&a), lv_area_get_height(&a));
-            lv_obj_set_style_radius(r, lv_obj_get_style_radius(o, LV_PART_MAIN), 0);
-            lv_obj_set_style_bg_color(r, lv_obj_get_style_bg_color(o, LV_PART_MAIN), 0);
-            lv_obj_set_style_bg_opa(r, bg, 0);
-            if (bw > 0) {
-                lv_obj_set_style_border_width(r, bw, 0);
-                lv_obj_set_style_border_color(r, lv_obj_get_style_border_color(o, LV_PART_MAIN), 0);
-                lv_obj_set_style_border_opa(r, bo, 0);
-            }
-        }
-        if (depth < 3) skeleton_copy(o, page, depth + 1);
-    }
+static bool swiping() { return swipe_target >= 0; }
+
+// Changes made between these two aren't redrawn
+static void quiet(bool on) { lv_display_enable_invalidation(NULL, !on); }
+
+// Redraw requests. During a swipe the screen shows parts of two pages, so anything but
+// a strip would show a patch of the wrong one: it waits until the swipe ends.
+static void on_redraw_request(lv_event_t *e) {
+    lv_area_t *a = (lv_area_t *)lv_event_get_param(e);
+    if (drawing) return;   // not a request: LVGL asks the same question to size the slices it draws
+    if (!swiping() || strip_mine || a->y2 < BAR_H) return;
+    if (missed) lv_area_join(&missed_area, &missed_area, a);
+    else        missed_area = *a;
+    missed = true;
+    a->x1 = a->x2 = a->y1 = a->y2 = 0;   // can't be refused: one pixel instead
 }
 
-static void sheet_prepare(int page) {
-    lv_obj_clean(sheet);
-    skeleton_copy(lv_obj_get_child(tileview, page), lv_obj_get_child(tileview, page), 0);
-    sheet_target = page;
-    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+static void show_quietly(int page) {
+    if (page == swipe_shown) return;
+    if (page == swipe_from) turned = true;
+    quiet(true);
+    lv_tileview_set_tile_by_index(tileview, page, 0, LV_ANIM_OFF);
+    lv_obj_update_layout(main_scr);
+    quiet(false);
+    swipe_shown = page;
 }
 
-static void sheet_hide() {
-    lv_obj_add_flag(sheet, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clean(sheet);
-    sheet_target = -1;
+static int32_t edge_at(int32_t x) { return from_right ? x : W + x; }
+
+// Draw the strip between two positions of the edge, and the line at its new one
+static void draw_strip(int32_t was, int32_t now) {
+    const int32_t lw = px(2);
+    quiet(true);
+    lv_obj_set_x(edge_line, from_right ? now : now - lw);
+    if (now > 0 && now < W) lv_obj_remove_flag(edge_line, LV_OBJ_FLAG_HIDDEN);
+    else                    lv_obj_add_flag(edge_line, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_update_layout(main_scr);
+    quiet(false);
+    lv_area_t a;
+    lv_area_set(&a, LV_MAX(0, LV_MIN(was, now) - (from_right ? 0 : lw)), BAR_H,
+                LV_MIN(W, LV_MAX(was, now) + (from_right ? lw : 0)) - 1, H - 1);
+    strip_mine = true;
+    lv_inv_area(NULL, &a);
+    strip_mine = false;
+    strip_pending = true;
 }
 
-static void sheet_x_cb(void *o, int32_t x) { sheet_x = x; lv_obj_set_x((lv_obj_t *)o, x); }
-
-static void sheet_landed(lv_anim_t *a) {
-    if (sheet_x == 0) {   // arrived: show the real page
-        lv_tileview_set_tile_by_index(tileview, sheet_target, 0, LV_ANIM_OFF);
-        set_dots(sheet_target);
-    }
-    sheet_hide();
+static void swipe_x_cb(void *, int32_t x) {
+    if (x == swipe_x) return;
+    int page = LV_ABS(x) < LV_ABS(swipe_x) ? swipe_target : swipe_from;   // coming in, or going back
+    if (page != swipe_shown && strip_pending) return;   // the last strip needs the other page: wait for it
+    show_quietly(page);
+    draw_strip(edge_at(swipe_x), edge_at(x));
+    swipe_x = x;
 }
 
-// Slide the sheet from where it is to x, quicker the less there is to go
-static void sheet_slide_to(int32_t x) {
-    int32_t from = sheet_x;
-    int32_t dist = LV_ABS(x - from);
+static void swipe_begin(int page, bool right) {
+    lv_refr_now(NULL);   // draw anything waiting while the old page is still the one shown
+    swipe_from = swipe_shown = current_page();
+    swipe_target = page;
+    from_right = right;
+    swipe_x = right ? W : -W;
+    strip_pending = missed = turned = false;
+}
+
+static void swipe_end(bool done) {
+    int32_t was = edge_at(swipe_x), end = edge_at(done ? 0 : (from_right ? W : -W));
+    int page = done ? swipe_target : swipe_from;
+    bool whole = page != swipe_shown && strip_pending;   // rare: a turn at the very end
+    show_quietly(page);
+    draw_strip(whole ? 0 : was, whole ? W : end);
+    lv_obj_add_flag(edge_line, LV_OBJ_FLAG_HIDDEN);
+    swipe_target = -1;
+    // After turning back, part of the page on the glass may be out of date: a switch that
+    // changed while the other page was the one shown. Draw it all once more.
+    if (turned)      lv_obj_invalidate(main_scr);
+    else if (missed) lv_inv_area(NULL, &missed_area);
+    missed = false;
+    set_dots(page);
+}
+
+static bool swipe_to_target;
+static void swipe_landed(lv_anim_t *) { swipe_end(swipe_to_target); }
+
+// Carry on from where it is, to cover the page or go back, quicker the less there is to go
+static void swipe_finish(bool done) {
+    swipe_to_target = done;
+    int32_t x = done ? 0 : (from_right ? W : -W);
+    int32_t dist = LV_ABS(x - swipe_x);
     lv_anim_t a;
     lv_anim_init(&a);
-    lv_anim_set_var(&a, sheet);
-    lv_anim_set_exec_cb(&a, sheet_x_cb);
-    lv_anim_set_values(&a, from, x);
+    lv_anim_set_var(&a, edge_line);
+    lv_anim_set_exec_cb(&a, swipe_x_cb);
+    lv_anim_set_values(&a, swipe_x, x);
     lv_anim_set_duration(&a, LV_MAX(80, dist * 280 / W));
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_set_completed_cb(&a, sheet_landed);
+    lv_anim_set_completed_cb(&a, swipe_landed);
     lv_anim_start(&a);
 }
 
-static bool sheet_moving() { return sheet && sheet_target >= 0; }
-
 void ui_go_page_now(int page) {
-    if (sheet_moving()) { lv_anim_delete(sheet, sheet_x_cb); sheet_hide(); }
+    if (swiping()) {
+        lv_anim_delete(edge_line, swipe_x_cb);
+        lv_obj_add_flag(edge_line, LV_OBJ_FLAG_HIDDEN);
+        swipe_target = -1;
+        missed = false;
+    }
     lv_tileview_set_tile_by_index(tileview, page, 0, LV_ANIM_OFF);
+    lv_obj_invalidate(main_scr);
     set_dots(page);
 }
 
 void ui_go_page(int page) {
-    if (!tileview || page < 0 || page >= N_PAGES || sheet_moving()) return;
+    if (!tileview || page < 0 || page >= N_PAGES || swiping()) return;
     int cur = current_page();
     if (page == cur) return;
     if (lv_screen_active() != main_scr) { ui_go_page_now(page); return; }
-    sheet_prepare(page);
-    sheet_from_right = page > cur;
-    sheet_x_cb(sheet, sheet_from_right ? W : -W);
-    sheet_slide_to(0);
+    swipe_begin(page, page > cur);
+    swipe_finish(true);
 }
 
 // Watches every touch. A drag that is mostly sideways becomes a page swipe: the
-// press on whatever was under the finger is cancelled and the sheet follows it.
+// press on whatever was under the finger is cancelled and the new page's edge follows it.
 static bool swipe_hook(lv_indev_t *indev, bool down, int x, int y) {
     enum { IDLE, WATCHING, IGNORING, SWIPING };
     static int state = IDLE;
-    static int x0, y0, from, lastx, lastx2;
+    static int x0, y0, lastx, lastx2;
     static uint32_t lastt, lastt2;
 
     if (!down) {
         bool was = state == SWIPING;
         state = IDLE;
         if (!was) return false;
-        if (!sheet_moving()) return true;
+        if (!swiping()) return true;
         // Let go: finish if it's most of the way, or was flicked that way
-        int32_t sx = sheet_x;
+        int32_t sx = swipe_x;
         int32_t vel = (lastt != lastt2) ? (lastx - lastx2) * 1000 / (int32_t)(lastt - lastt2) : 0;   // px/s
-        bool forward = sheet_from_right;
+        bool forward = from_right;
         bool done = forward ? (sx < W * 2 / 3 || vel < -W) : (sx > -W * 2 / 3 || vel > W);
         if (forward && vel > W / 2) done = false;
         if (!forward && vel < -W / 2) done = false;
-        sheet_slide_to(done ? 0 : (forward ? W : -W));
+        swipe_finish(done);
         return true;
     }
 
     if (state == IDLE) {
         // A fresh touch. Swipes only on the main pages with nothing open over them.
-        bool ok = tileview && lv_screen_active() == main_scr && !sheet_moving() &&
+        bool ok = tileview && lv_screen_active() == main_scr && !swiping() &&
                   lv_obj_get_child_count(lv_layer_top()) == 0 && y > BAR_H;
         state = ok ? WATCHING : IGNORING;
         x0 = x; y0 = y;
@@ -1086,34 +1082,34 @@ static bool swipe_hook(lv_indev_t *indev, bool down, int x, int y) {
         int dx = x - x0, dy = y - y0;
         if (LV_ABS(dy) > px(24) && LV_ABS(dy) > LV_ABS(dx)) { state = IGNORING; return false; }
         if (LV_ABS(dx) < px(16) || LV_ABS(dx) < 2 * LV_ABS(dy)) return false;
-        from = current_page();
         // The pages go round: left from the last page comes back to the first
-        int target = (from + (dx < 0 ? 1 : -1) + N_PAGES) % N_PAGES;
-        sheet_from_right = dx < 0;
+        int target = (current_page() + (dx < 0 ? 1 : -1) + N_PAGES) % N_PAGES;
         // Take the finger over: whatever was pressed is let go without a click
         lv_obj_t *pressed = indev->pointer.act_obj;
         if (pressed) lv_obj_send_event(pressed, LV_EVENT_PRESS_LOST, indev);
         lv_indev_reset(indev, NULL);
-        sheet_prepare(target);
-        x0 = x;   // the sheet's edge starts at the screen edge
+        swipe_begin(target, dx < 0);
+        x0 = x;   // the new page's edge starts at the screen edge
         state = SWIPING;
         lastx = lastx2 = x;
         lastt = lastt2 = lv_tick_get();
     }
 
-    // Swiping: the sheet's leading edge follows the finger
-    if (!sheet_moving()) { state = IGNORING; return false; }   // the screen was rebuilt
-    bool forward = sheet_from_right;
+    // Swiping: the edge follows the finger
+    if (!swiping()) { state = IGNORING; return false; }   // the screen was rebuilt
+    bool forward = from_right;
     int32_t sx = (forward ? W : -W) + (x - x0);
     sx = forward ? LV_CLAMP(0, sx, W) : LV_CLAMP(-W, sx, 0);
-    sheet_x_cb(sheet, sx);
+    swipe_x_cb(NULL, sx);
     if (x != lastx) { lastx2 = lastx; lastt2 = lastt; lastx = x; lastt = lv_tick_get(); }
     return true;
 }
 
 static void build() {
     lv_obj_t *scr = main_scr;
-    if (sheet) lv_anim_delete(sheet, sheet_x_cb);
+    if (edge_line) lv_anim_delete(edge_line, swipe_x_cb);
+    swipe_target = -1;
+    missed = false;
     lv_obj_clean(scr);
     memset(btns, 0, sizeof(btns));
     memset(tags, 0, sizeof(tags));
@@ -1126,6 +1122,8 @@ static void build() {
     lv_obj_set_pos(tileview, 0, 0);
     lv_obj_set_style_bg_opa(tileview, LV_OPA_TRANSP, 0);
     lv_obj_set_scrollbar_mode(tileview, LV_SCROLLBAR_MODE_OFF);
+    // The theme fades the scrollbar after a move, even a hidden one, and that redraws the whole screen again
+    lv_obj_remove_style(tileview, NULL, (lv_style_selector_t)LV_PART_SCROLLBAR | (lv_style_selector_t)LV_STATE_ANY);
     lv_obj_t *page_obj[N_PAGES];
     for (int i = 0; i < N_PAGES; i++) {
         page_obj[i] = lv_tileview_add_tile(tileview, i, 0, LV_DIR_HOR);
@@ -1133,17 +1131,14 @@ static void build() {
     }
     lv_obj_remove_flag(tileview, LV_OBJ_FLAG_SCROLLABLE);   // swipes are handled by swipe_hook
 
-    // The sliding skeleton, above the pages but under the header bar and page dots
-    sheet = lv_obj_create(scr);
-    lv_obj_remove_style_all(sheet);
-    lv_obj_add_style(sheet, &st_screen, 0);
-    lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);   // solid, so the page under it isn't redrawn
-    lv_obj_set_size(sheet, W, H - BAR_H);
-    lv_obj_set_pos(sheet, W, BAR_H);
-    lv_obj_add_flag(sheet, LV_OBJ_FLAG_CLICKABLE);   // taps while it moves land on nothing
-    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(sheet, LV_OBJ_FLAG_HIDDEN);
-    sheet_target = -1;
+    // The line at the edge of a page coming in, over the pages
+    edge_line = lv_obj_create(scr);
+    lv_obj_remove_style_all(edge_line);
+    lv_obj_add_style(edge_line, &st_edge, 0);
+    lv_obj_set_size(edge_line, px(2), H - BAR_H);
+    lv_obj_set_pos(edge_line, 0, BAR_H);
+    lv_obj_remove_flag(edge_line, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(edge_line, LV_OBJ_FLAG_HIDDEN);
 
     // Header bar
     lv_obj_t *bar = lv_obj_create(scr);
@@ -1153,31 +1148,25 @@ static void build() {
     lv_obj_set_pos(bar, 0, 0);
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
 
-    char up[NAME_LEN];
-    int i = 0;
-    for (; cfg.title[i] && i < NAME_LEN - 1; i++) up[i] = toupper((unsigned char)cfg.title[i]);
-    up[i] = 0;
     lv_obj_t *title = lv_label_create(bar);
-    lv_label_set_text(title, up);
-    lv_obj_set_style_text_font(title, F->heading, 0);
-    lv_obj_set_style_text_letter_space(title, px(4), 0);
-    lv_obj_align(title, LV_ALIGN_LEFT_MID, M + px(2), 0);
+    lv_label_set_text(title, cfg.title);
+    lv_obj_set_style_text_font(title, F->light, 0);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, M, px(4));
 
     // Right of the title, left of the gear: a warning (a unit with no signal, a lost
     // layout) or, when there's none, the battery reading.
-    int slot_w = W - px(72) - (M - px(16)) - px(300);
+    int slot_w = W - px(72) - (M - px(16)) - px(260);
     alert_lbl = lv_label_create(bar);
     lv_obj_set_style_text_font(alert_lbl, F->heading, 0);
-    lv_obj_set_style_text_color(alert_lbl, lv_color_hex(0xFF6B5A), 0);
+    lv_obj_add_style(alert_lbl, &st_tag_fault, 0);
     lv_obj_set_style_text_align(alert_lbl, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_width(alert_lbl, slot_w);
     lv_label_set_long_mode(alert_lbl, LV_LABEL_LONG_DOT);
-    lv_obj_align(alert_lbl, LV_ALIGN_RIGHT_MID, -(M - px(16)) - px(72), 0);
+    lv_obj_align(alert_lbl, LV_ALIGN_RIGHT_MID, -(M - px(16)) - px(72), px(4));
     batt_lbl = lv_label_create(bar);
-    lv_obj_set_style_text_font(batt_lbl, F->heading, 0);
     lv_obj_set_style_text_align(batt_lbl, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_width(batt_lbl, slot_w);
-    lv_obj_align(batt_lbl, LV_ALIGN_RIGHT_MID, -(M - px(16)) - px(72), 0);
+    lv_obj_align(batt_lbl, LV_ALIGN_RIGHT_MID, -(M - px(16)) - px(72), px(4));
     // Tap the reading for the battery page
     lv_obj_add_flag(batt_lbl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(batt_lbl, px(12));
@@ -1188,7 +1177,7 @@ static void build() {
     lv_obj_t *gear = lv_button_create(bar);
     lv_obj_remove_style_all(gear);
     lv_obj_set_size(gear, px(64), BAR_H);
-    lv_obj_align(gear, LV_ALIGN_RIGHT_MID, -(M - px(16)), 0);
+    lv_obj_align(gear, LV_ALIGN_RIGHT_MID, -(M - px(16)), px(4));
     lv_obj_set_ext_click_area(gear, px(8));
     lv_obj_set_style_bg_opa(gear, LV_OPA_20, LV_STATE_PRESSED);
     lv_obj_set_style_bg_color(gear, lv_color_white(), LV_STATE_PRESSED);
@@ -1202,7 +1191,7 @@ static void build() {
     for (int i = 0; i < N_PAGES; i++) {
         lv_obj_t *hit = lv_obj_create(scr);
         lv_obj_remove_style_all(hit);
-        lv_obj_set_size(hit, px(36), M);
+        lv_obj_set_size(hit, px(36), M_BOT);
         lv_obj_align(hit, LV_ALIGN_BOTTOM_MID, (i - 1) * px(36), 0);
         lv_obj_add_flag(hit, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(hit, [](lv_event_t *e) { ui_go_page((int)(intptr_t)lv_event_get_user_data(e)); },
@@ -1210,9 +1199,9 @@ static void build() {
         lv_obj_t *d = lv_obj_create(hit);
         lv_obj_remove_style_all(d);
         lv_obj_set_size(d, px(8), px(8));
-        lv_obj_align(d, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_align(d, LV_ALIGN_CENTER, 0, 0);   // halfway between the buttons and the edge
         lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(d, lv_color_hex(0xA9B4C0), 0);
+        lv_obj_add_style(d, &st_dot, 0);
         lv_obj_remove_flag(d, LV_OBJ_FLAG_CLICKABLE);
         dots[i] = hit;
     }
@@ -1223,12 +1212,12 @@ static void build() {
     test_lbl = lv_label_create(bar);
     lv_label_set_text(test_lbl, "TEST DATA");
     lv_obj_set_style_text_font(test_lbl, F->heading, 0);
-    lv_obj_set_style_text_color(test_lbl, lv_color_hex(0xFFB020), 0);
+    lv_obj_add_style(test_lbl, &st_test, 0);
     lv_obj_align_to(test_lbl, title, LV_ALIGN_OUT_RIGHT_MID, px(20), 0);
     if (!test_shown) lv_obj_add_flag(test_lbl, LV_OBJ_FLAG_HIDDEN);
 
     layout(page_obj[0], BAR_H + M_TOP);
-    pages_build(page_obj[1], page_obj[2], BAR_H + M_TOP);
+    pages_build(page_obj[1], page_obj[2], BAR_H + M_TOP, M, M_BOT, G);
 }
 
 void ui_set_test_data(bool on) {
@@ -1240,15 +1229,22 @@ void ui_set_test_data(bool on) {
 
 // Call twice a second: live values on the pages, and back to the switches after
 // two minutes untouched on another page or a chart.
-// Show or hide the timer outline and tag on each switch
+// Show or hide the "OFF 08:02" tag on each switch
 static void show_timers() {
     for (int i = 0; i < cfg.n; i++) {
         if (!btns[i] || !timer_tags[i]) continue;
-        bool on = sun_timer_armed(i);
-        if (on == timer_shown[i]) continue;
-        timer_shown[i] = on;
-        if (on) { lv_obj_add_state(btns[i], LV_STATE_USER_4); lv_obj_remove_flag(timer_tags[i], LV_OBJ_FLAG_HIDDEN); }
-        else    { lv_obj_remove_state(btns[i], LV_STATE_USER_4); lv_obj_add_flag(timer_tags[i], LV_OBJ_FLAG_HIDDEN); }
+        uint32_t at = st[i] == CS_ON ? sun_goes_off(i) : 0;
+        if (at == timer_shown[i]) continue;
+        timer_shown[i] = at;
+        if (at) {
+            time_t t = at;
+            struct tm l;
+            char buf[16];
+            localtime_r(&t, &l);
+            strftime(buf, sizeof(buf), "OFF %H:%M", &l);
+            lv_label_set_text(timer_tags[i], buf);
+        }
+        set_hidden(timer_tags[i], !at);
     }
 }
 
@@ -1275,6 +1271,9 @@ void ui_create(int saved_brightness, bool saved_night) {
 
     lv_obj_t *scr = lv_screen_active();
     main_scr = scr;
+    lv_display_add_event_cb(lv_display_get_default(), on_redraw_request, LV_EVENT_INVALIDATE_AREA, NULL);
+    lv_display_add_event_cb(lv_display_get_default(), [](lv_event_t *) { drawing = strip_pending = false; }, LV_EVENT_REFR_READY, NULL);
+    lv_display_add_event_cb(lv_display_get_default(), [](lv_event_t *) { drawing = true; }, LV_EVENT_RENDER_START, NULL);
     lv_obj_add_style(scr, &st_screen, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     pages_init(F->small, F->heading, F->text, F->gear, &panel_font_36, &panel_font_44, W, H);
@@ -1296,6 +1295,8 @@ void ui_create(int saved_brightness, bool saved_night) {
 static void show_header_right() {
     if (!alert_lbl || !batt_lbl) return;
     lv_label_set_text(alert_lbl, alert_text);
+    // Larger, unless there are too many figures to fit
+    lv_obj_set_style_text_font(batt_lbl, text_width(batt_text, F->name) <= lv_obj_get_style_width(batt_lbl, 0) ? F->name : F->heading, 0);
     lv_label_set_text(batt_lbl, batt_text);
     if (alert_text[0]) lv_obj_add_flag(batt_lbl, LV_OBJ_FLAG_HIDDEN);
     else               lv_obj_remove_flag(batt_lbl, LV_OBJ_FLAG_HIDDEN);
@@ -1337,18 +1338,19 @@ void ui_set_state(int circuit, CircuitState s) {
     else                   lv_obj_remove_state(btn, LV_STATE_USER_2);
     if (s == CS_NOSIGNAL || s == CS_DUPLICATE) lv_obj_add_state(btn, LV_STATE_USER_3);
     else                                       lv_obj_remove_state(btn, LV_STATE_USER_3);
+    sync_bulb(btn);
 
     // The button says what is wrong; press and hold says why. Small buttons get only a
-    // corner mark: the stripes, outline or fading already say it.
+    // mark: the colour, outline or fading already say it.
     lv_obj_t *tag = tags[circuit];
     bool big = tag_big[circuit];
     const char *text = nullptr;
     switch (s) {
         case CS_FAULT:
-        case CS_OFF_FAULT: text = big ? LV_SYMBOL_WARNING " FAULT" : LV_SYMBOL_WARNING; break;
+        case CS_OFF_FAULT: text = big ? "FAULT" : LV_SYMBOL_WARNING; break;
         case CS_BYPASS:    text = big ? "BYPASS" : "BYP"; break;
         case CS_NOSIGNAL:  text = big ? "NO SIGNAL" : nullptr; break;
-        case CS_DUPLICATE: text = big ? "DUPLICATE ID" : nullptr; break;
+        case CS_DUPLICATE: text = big ? "ID CLASH" : nullptr; break;
         default: break;
     }
     lv_obj_remove_style(tag, &st_tag_fault, 0);

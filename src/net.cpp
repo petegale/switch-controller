@@ -1,6 +1,7 @@
 #include "net.h"
 #include <WiFi.h>
 #include <ArduinoOTA.h>
+#include <ArduinoJson.h>
 #include <esp_task_wdt.h>
 #include "board.h"
 #include "history.h"
@@ -35,7 +36,21 @@ size_t LogOut::write(const uint8_t *buf, size_t n) {
     return n;
 }
 
-static void start_station() {
+// Searching keeps the radio on, so away from your Wi-Fi it's only done in short bursts:
+// for a minute at start-up, after the connection drops and after setup closes, then
+// 20 s every 10 minutes. In between the radio rests.
+static const uint32_t LOOK_MS = 60000, LOOK_AGAIN_MS = 20000, REST_MS = 10UL * 60 * 1000;
+static bool resting = false;
+static uint32_t lookFrom = 0, lookFor = LOOK_MS, restFrom = 0;
+
+static void look(uint32_t ms) {
+    resting = false;
+    lookFrom = millis();
+    lookFor = ms;
+}
+
+static void start_station(uint32_t ms = LOOK_MS) {
+    look(ms);
     WiFi.setHostname(host);
     WiFi.mode(WiFi.getMode() & WIFI_AP ? WIFI_AP_STA : WIFI_STA);
     WiFi.setAutoReconnect(true);
@@ -89,6 +104,31 @@ bool net_set(const char *s, const char *p, char *err, size_t errlen) {
         Log.println("Wi-Fi network forgotten");
     }
     return true;
+}
+
+void net_scan_start() {
+    if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) return;
+    WiFi.scanDelete();
+    // Short looks at each channel, so a phone on the setup network isn't dropped
+    WiFi.scanNetworks(true, false, false, 120);
+}
+
+void net_scan_json(String &out) {
+    JsonDocument d;
+    int n = WiFi.scanComplete();
+    d["state"] = n == WIFI_SCAN_RUNNING ? "scanning" : n < 0 ? "failed" : "done";
+    JsonArray nets = d["nets"].to<JsonArray>();
+    for (int i = 0; i < n; i++) {   // strongest first
+        String s = WiFi.SSID(i);
+        bool dup = !s.length();
+        for (JsonObject o : nets) if (s == o["ssid"].as<const char *>()) dup = true;   // several access points
+        if (dup) continue;
+        JsonObject o = nets.add<JsonObject>();
+        o["ssid"] = s;
+        o["rssi"] = WiFi.RSSI(i);
+        o["open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+    }
+    serializeJson(d, out);
 }
 
 static void start_ota() {
@@ -165,8 +205,21 @@ void net_loop() {
         time_t t = time(nullptr);
         if (t > 1700000000) hist_set_time((uint32_t)t, "the internet");
     }
-    if (!up && wasConnected) Log.printf("Wi-Fi %s lost\n", ssid);
+    if (!up && wasConnected) {
+        Log.printf("Wi-Fi %s lost\n", ssid);
+        look(LOOK_MS);   // it reconnects by itself if the network comes back
+    }
     wasConnected = up;
+    if (up) resting = false;
+    else if (!resting && millis() - lookFrom >= lookFor) {
+        if (lookFor == LOOK_MS) Log.printf("Wi-Fi %s not found: looking again every 10 minutes\n", ssid);
+        resting = true;
+        restFrom = millis();
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect(false, false);
+    } else if (resting && millis() - restFrom >= REST_MS) {
+        start_station(LOOK_AGAIN_MS);
+    }
     if (!otaStarted) return;
     ArduinoOTA.handle();
     handle_telnet();

@@ -2,11 +2,10 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
-// The panel layout: title, up to 4 named groups, and the circuits shown in them,
-// each with its rules. Saved as JSON in flash (/panel.json) and edited from the
-// setup web page. Circuit order in the list is the order within each group.
+// The panel layout: title and the circuits, each with its rules. Saved as JSON in
+// flash (/panel.json) and edited from the setup web page. The screen shows the lights
+// in one block and everything else in another, each in list order.
 
-static const int MAX_GROUPS = 4;
 static const int MAX_CIRCUITS = 32;
 static const int MAX_LINKS = 8;
 static const int NAME_LEN = 24;
@@ -21,11 +20,11 @@ inline uint8_t ref_ch(CircuitRef r) { return r & 0xFF; }
 struct CircuitCfg {
     char name[NAME_LEN];
     bool bulb;
-    uint8_t unit, ch, group;
+    uint8_t unit, ch;
     // Rules
     uint16_t timer_min;          // switch off after this many minutes on (0 = never)
     bool confirm;                // ask before switching from the screen
-    bool sun_timer;              // a sunset-to-sunrise timer on its detail card (the anchor light)
+    bool sun_off;                // can switch off 30 minutes after sunrise (the anchor light)
     uint8_t n_off, n_with;
     CircuitRef off[MAX_LINKS];   // switched off when this comes on
     CircuitRef with[MAX_LINKS];  // follow this one, on and off
@@ -33,8 +32,6 @@ struct CircuitCfg {
 
 struct PanelCfg {
     char title[NAME_LEN];
-    uint8_t n_groups;
-    char groups[MAX_GROUPS][NAME_LEN];
     uint8_t n;
     CircuitCfg c[MAX_CIRCUITS];
 };
@@ -47,4 +44,7 @@ bool config_save();
 // Parse and check a layout. On failure, err says what's wrong and out is unchanged.
 bool config_from_json(const char *json, size_t len, PanelCfg &out, char *err, size_t errlen);
 void config_to_json(const PanelCfg &c, JsonObject obj);
+// False if a circuit coming on would have the rules turn some circuit both on and off.
+// Checked when saving, not when loading, so an older layout is never thrown away for it.
+bool config_rules_ok(const PanelCfg &c, char *err, size_t errlen);
 int config_find(uint8_t unit, uint8_t ch);   // circuit index, or -1

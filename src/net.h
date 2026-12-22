@@ -19,6 +19,8 @@ const char *net_ssid();
 bool net_connected();
 String net_ip();
 const char *net_host();                          // e.g. "switch-panel-4848.local"
+void net_scan_start();                           // look for networks in range, in the background
+void net_scan_json(String &out);                 // {"state":"scanning"|"done"|"failed","nets":[{"ssid","rssi","open"}]}
 // While the setup network is on and your Wi-Fi isn't in range (say, on the boat),
 // stop looking for it: the search makes the setup network drop out.
 void net_pause();
