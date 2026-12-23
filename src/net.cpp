@@ -7,6 +7,7 @@
 #include "history.h"
 #include <time.h>
 #include <esp_app_desc.h>
+#include <lwip/sockets.h>
 
 #ifndef OTA_PASSWORD
 #error "OTA_PASSWORD not set: it comes from ota_password.txt via set_ota_password.py"
@@ -30,9 +31,19 @@ static int len = 0;
 
 size_t LogOut::write(uint8_t c) { return write(&c, 1); }
 
+// Sends what the connection can take now and never waits: client.write() waits up to
+// 10 s on a stalled connection, which would freeze the screen.
+static bool send_now(const void *buf, size_t n) {
+    return send(client.fd(), buf, n, MSG_DONTWAIT) == (ssize_t)n;
+}
+
 size_t LogOut::write(const uint8_t *buf, size_t n) {
     Serial.write(buf, n);
-    if (authed && client && client.connected()) client.write(buf, n);
+    static bool skipping = false;
+    if (!authed || !client || !client.connected()) { skipping = false; return n; }
+    static const char NOTE[] = "\r\n[some log lines skipped]\r\n";
+    if (skipping && !send_now(NOTE, sizeof(NOTE) - 1)) return n;
+    skipping = !send_now(buf, n);
     return n;
 }
 
