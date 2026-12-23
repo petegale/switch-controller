@@ -34,20 +34,23 @@ Flashing keeps the circuit layout. It resets brightness, night mode and the Wi-F
 | Dark | Off | switches on |
 | Red, with ⚠ FAULT | switched on, but the output isn't live: fuse blown, no supply or relay failed | switches off |
 | Dark with a red outline, ⚠ FAULT | off now, but it faulted when last on | switches on |
-| Greyed out, NO SIGNAL | its switch unit hasn't been heard for 10 seconds | does nothing |
+| Dark with a red outline, no words | its switch unit hasn't been heard for 10 seconds, or two units have its ID: see the alert in the header | does nothing |
+| Dark with a red outline, MISSING | its switch unit doesn't have that channel | does nothing |
 
 For the first 10 seconds after start-up, switches show Off while the units are heard for the first time.
 After a tap, the switch shows the new state for 1.5 seconds while the unit catches up.
 
 Press and hold a switch for its card: its state, any fault and what to check.
 
-A circuit can be set up to turn off 30 minutes after sunrise (for an anchor light). Turn it on by hand. While it's on, a tag shows when it goes off, such as **OFF 08:02**. To leave it on, untick **Turn off 30 mins after sunrise** on its card. It needs the time and position from the chartplotter once, then works with the instruments off.
+A circuit can be set up to turn off 30 minutes after sunrise (for an anchor light). Turn it on by hand. While it's on, a tag shows when it goes off, such as **OFF 08:02**. To leave it on, untick **Turn off 30 mins after sunrise** on its card. It needs the time and position from the chartplotter once, then works with the instruments off. If the time or position isn't known, or the clock's coin cell is flat or missing, there's an alert. The clock chip can't tell when the cell is only getting low.
 
 To clear a fault, press and hold the switch and tap **Reset fault**. If the circuit is still on, the button is **Switch off**, which clears the fault too.
 The mark also clears by itself when the circuit next comes on properly. If the cause isn't fixed, the fault comes back when you switch it on.
 
 ## Settings
-The gear icon in the header opens settings: brightness, night mode and **Set up circuits**.
+A new alert shows in words in the header for 10 seconds, then as a triangle. Tap it for the list. Red alerts need you now: a lost layout, units with no signal or the same ID, and battery alarms. Orange ones leave everything working: no time or position for a sunrise switch-off, a flat clock battery and test data showing. The number beside the triangle counts the alerts you haven't dismissed. **Dismiss all** leaves just the triangle, in the same colour as the rest of the header. Each alert goes when its problem is fixed, and comes back if it happens again or the screen restarts.
+
+The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings: brightness, night mode and **Set up circuits**.
 Brightness and night mode are saved across restarts.
 Neither board can dim its backlight, so brightness is a dark overlay drawn over the screen.
 The backlight turns off after 10 minutes without a touch (`SCREEN_SLEEP_MS` in `src/main.cpp`). The next touch only wakes the screen, so nothing is switched by accident.
@@ -71,7 +74,7 @@ The setup page lists the circuits as the screen shows them: lights, then everyth
 
 The screen lays the switches out by itself: lights in one block with the bulb above the name, everything else in another. With too many circuits for every name to fit, long names are shortened with "...".
 
-The layout is saved in the screen's flash (`/panel.json`). Until one is saved, the screen uses the defaults in `src/circuits.h`.
+The layout is saved in the screen's flash (`/panel.json`). Until one is saved, the screen uses the defaults in `src/circuits.h`. If a saved layout is ever lost, the switches show unit and channel numbers ("Unit 1.4") with a warning, until you load a backup.
 
 ## Rules
 Each circuit can have:

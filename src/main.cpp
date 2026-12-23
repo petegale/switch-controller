@@ -2,6 +2,7 @@
 #include <Preferences.h>
 #include <esp_task_wdt.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 #include <lvgl.h>
 #include <N2kMessages.h>
 #include <ArduinoJson.h>
@@ -50,6 +51,10 @@ static const unsigned long ReceiveMessages[]  = { 127501L, PGN_SETTINGS, 127505L
 
 // ---------- switch units heard on the bus ----------
 
+// A time to measure from later, where 0 means "not set". Never in the future: a stamp even
+// 1 ms ahead makes "how long ago" come out as 49 days.
+static uint32_t stamp(uint32_t t) { return t ? t : 0xFFFFFFFF; }
+
 static const int MAX_UNITS = 16;
 static const int MAX_CH = 28;
 
@@ -68,6 +73,7 @@ struct Unit {
     struct Src { uint8_t addr; uint32_t first, last; } src[2];   // the last two addresses heard from
     uint32_t dupUntil;           // two devices are using this ID: don't trust its reports till then
     uint8_t reason[8];           // fault reason per channel (FR_*), from the unit's fault report
+    uint32_t reasonAt;           // when that report was heard
 };
 static Unit units[MAX_UNITS];
 
@@ -89,6 +95,29 @@ static bool unit_live(const Unit *u) {
     return u && u->lastSeen && millis() - u->lastSeen < NOSIGNAL_MS;
 }
 
+// The unit is heard but its relay board isn't answering, so it can't say what's on
+static bool board_lost(const Unit *u, int ch) {
+    return u && ch <= 8 && !(u->avail & (1u << (ch - 1))) && u->reason[ch - 1] == FR_RELAY_BOARD;
+}
+
+// The channels the unit has, whether or not it can say what they're doing
+static uint32_t unit_channels(const Unit *u) {
+    uint32_t m = u->avail;
+    for (int ch = 1; ch <= 8; ch++) if (board_lost(u, ch)) m |= 1u << (ch - 1);
+    return m;
+}
+
+// Units repeat their fault report every 2 s while there's anything in it. If the report
+// that says all is well gets lost, forget the old one, so "Bypassed" can't stick.
+static const uint32_t REASON_STALE_MS = 10000;
+static void forget_old_reasons() {
+    for (Unit &u : units)
+        if (u.used && u.reasonAt && millis() - u.reasonAt > REASON_STALE_MS) {
+            memset(u.reason, 0, sizeof(u.reason));
+            u.reasonAt = 0;
+        }
+}
+
 static bool unit_dup(const Unit *u) {
     return u && u->dupUntil && (int32_t)(u->dupUntil - millis()) > 0;
 }
@@ -100,9 +129,9 @@ static bool note_source(Unit *u, uint8_t addr, uint32_t now) {
     int k = (s[0].last && s[0].addr == addr) ? 0 : (s[1].last && s[1].addr == addr) ? 1 : -1;
     if (k < 0) {
         k = (s[0].last == 0 || (s[1].last && (int32_t)(s[0].last - s[1].last) < 0)) ? 0 : 1;
-        s[k] = { addr, now | 1, now | 1 };
+        s[k] = { addr, stamp(now), stamp(now) };
     } else {
-        s[k].last = now | 1;
+        s[k].last = stamp(now);
     }
     const Unit::Src &a = s[k], &b = s[1 - k];
     if (!b.last || now - b.last > 5000) return false;
@@ -125,10 +154,10 @@ static CircuitState circuit_state(int i) {
     static bool started = false;   // a flag, not millis() < NOSIGNAL_MS, which comes round again after 49 days
     if (!started && millis() >= NOSIGNAL_MS) started = true;
     if (unit_dup(u)) return CS_DUPLICATE;
-    if (!unit_live(u) || !(u->avail & bit)) {
-        // Just started: give the units a moment before calling them missing
-        return started ? CS_NOSIGNAL : CS_OFF;
-    }
+    if (unit_live(u) && board_lost(u, c.ch)) return CS_FAULT;
+    // Just started: give the units a moment before calling them missing
+    if (!unit_live(u)) return started ? CS_NOSIGNAL : CS_OFF;
+    if (!(u->avail & bit)) return started ? CS_NOCHANNEL : CS_OFF;
     if (u->fault & bit) return CS_FAULT;
     if ((u->on & bit) && c.ch <= 8 && u->reason[c.ch - 1] == FR_BYPASS) return CS_BYPASS;
     return (u->on & bit) ? CS_ON : CS_OFF;
@@ -164,6 +193,7 @@ static void update_alert();
 
 static void refresh_states() {
     uint32_t now = millis();
+    forget_old_reasons();
     update_alert();
     for (int i = 0; i < cfg.n; i++) {
         CircuitState s = shown_state(i);
@@ -186,15 +216,14 @@ static bool send_switch(uint8_t unit, uint8_t ch, bool on) {
     return NMEA2000.SendMsg(msg);
 }
 
-static void cancel_pending(uint8_t unit, uint8_t ch);
+static bool want_switch(uint8_t unit, uint8_t ch, bool on, bool tap);
 
 void on_switch(int circuit, bool on) {
     const CircuitCfg &c = cfg.c[circuit];
-    cancel_pending(c.unit, c.ch);   // a tap overrides a rule still being retried
-    bool sent = send_switch(c.unit, c.ch, on);
+    bool sent = want_switch(c.unit, c.ch, on, true);   // overrides a rule still being retried
     tappedAt[circuit] = millis() ? millis() : 1;
     // Show the tap at once (a faulted circuit switched off goes to Off, keeping its tag).
-    // If the command is lost, the next refresh after TAP_HOLD_MS puts it right.
+    // If every try is lost, the next refresh after TAP_HOLD_MS puts it right.
     ui_set_state(circuit, on ? CS_ON : (faultLatched[circuit] ? CS_OFF_FAULT : CS_OFF));
     Log.printf("Unit %u ch %u (%s): %s%s\n", c.unit, c.ch, c.name, on ? "ON" : "OFF",
                   sent ? "" : "  [not sent, CAN down]");
@@ -212,7 +241,7 @@ void fault_reset(int circuit) {
     if (k == FAULT_NONE) return;
     Log.printf("%s: fault reset\n", cfg.c[circuit].name);
     if (k == FAULT_SWITCH_OFF) {
-        resetAt[circuit] = millis() | 1;
+        resetAt[circuit] = stamp(millis());
         on_switch(circuit, false);
     } else {
         faultLatched[circuit] = false;
@@ -222,23 +251,25 @@ void fault_reset(int circuit) {
 
 // ---------- rules ----------
 
-// Rule commands are checked against what the unit then reports, and sent again if it
-// hasn't switched: up to 4 tries, 2 s apart. (Taps aren't: the button shows the truth.)
-struct Pending { bool used; uint8_t unit, ch; bool on; uint8_t tries; uint32_t at; };
+// Commands are checked against what the unit then reports, and sent again if it hasn't
+// switched. Rules: up to 4 tries, 2 s apart. Taps: up to 3, all within TAP_HOLD_MS, so
+// nothing switches after the button has gone back to what the unit reports.
+struct Pending { bool used, tap; uint8_t unit, ch; bool on; uint8_t tries; uint32_t at, first; };
 static Pending pending[16];
+static const uint32_t TAP_RETRY_MS = 400, RULE_RETRY_MS = 2000;
 
 static void cancel_pending(uint8_t unit, uint8_t ch) {
     for (Pending &p : pending) if (p.used && p.unit == unit && p.ch == ch) p.used = false;
 }
 
-static void want_switch(uint8_t unit, uint8_t ch, bool on) {
+static bool want_switch(uint8_t unit, uint8_t ch, bool on, bool tap) {
     cancel_pending(unit, ch);
     for (Pending &p : pending) {
         if (p.used) continue;
-        p = { true, unit, ch, on, 1, millis() };
+        p = { true, tap, unit, ch, on, 1, millis(), millis() };
         break;
     }
-    send_switch(unit, ch, on);
+    return send_switch(unit, ch, on);
 }
 
 static void check_pending() {
@@ -247,16 +278,19 @@ static void check_pending() {
         if (!p.used) continue;
         const Unit *u = unit_get(p.unit, false);
         uint32_t bit = 1u << (p.ch - 1);
-        if (unit_live(u) && u->known && !unit_dup(u) && (bool)((u->on | u->fault) & bit) == p.on) {
+        const char *who = p.tap ? "Tap" : "Rule";
+        // Only a report heard since the command counts: an older one may be out of date
+        bool heard = unit_live(u) && (int32_t)(u->lastSeen - p.at) > 0;
+        if (heard && u->known && !unit_dup(u) && (u->avail & bit) && (bool)((u->on | u->fault) & bit) == p.on) {
             p.used = false;   // done
-        } else if (now - p.at >= 2000) {
-            if (p.tries >= 4) {
-                Log.printf("Rule: unit %u ch %u still not %s after 4 tries, giving up\n", p.unit, p.ch, p.on ? "on" : "off");
+        } else if (now - p.at >= (p.tap ? TAP_RETRY_MS : RULE_RETRY_MS)) {
+            if (p.tries >= (p.tap ? 3 : 4) || (p.tap && now - p.first >= TAP_HOLD_MS)) {
+                Log.printf("%s: unit %u ch %u still not %s after %u tries, giving up\n", who, p.unit, p.ch, p.on ? "on" : "off", p.tries);
                 p.used = false;
             } else {
                 p.tries++;
                 p.at = now;
-                Log.printf("Rule: unit %u ch %u not %s yet, sending again\n", p.unit, p.ch, p.on ? "on" : "off");
+                Log.printf("%s: unit %u ch %u not %s yet, sending again\n", who, p.unit, p.ch, p.on ? "on" : "off");
                 send_switch(p.unit, p.ch, p.on);
             }
         }
@@ -267,7 +301,7 @@ static void rule_switch(const char *why, const char *from, CircuitRef r, bool on
     int i = config_find(ref_unit(r), ref_ch(r));
     Log.printf("Rule (%s %s): unit %u ch %u%s%s %s\n", from, why, ref_unit(r), ref_ch(r),
                   i >= 0 ? " " : "", i >= 0 ? cfg.c[i].name : "", on ? "ON" : "OFF");
-    want_switch(ref_unit(r), ref_ch(r), on);
+    want_switch(ref_unit(r), ref_ch(r), on, false);
 }
 
 // ---------- channel test (setup page) ----------
@@ -301,7 +335,7 @@ static void check_test() {
     uint32_t t = millis() - chTest.at;
     if (!chTest.ending && t >= TEST_ON_MS) {
         chTest.ending = true;
-        want_switch(chTest.unit, chTest.ch, false);   // sent again if it doesn't go off
+        want_switch(chTest.unit, chTest.ch, false, false);   // sent again if it doesn't go off
     } else if (chTest.ending && t >= TEST_END_MS) {
         chTest.used = false;
     }
@@ -326,7 +360,7 @@ static void check_timers() {
         if (since && now - since >= limit) {
             Log.printf("Timer: %s on for %u min, switching off\n", c.name, c.timer_min);
             send_switch(c.unit, c.ch, false);
-            since = (now - limit + TIMER_RETRY_MS) | 1;   // try again later if it's still on
+            since = stamp(now - limit + TIMER_RETRY_MS);   // try again later if it's still on
         }
     }
 }
@@ -344,8 +378,11 @@ static bool testMode = false;   // made-up battery, tanks and history; the switc
 
 static float boatLat = NAN, boatLon = NAN;
 
+// Some GPS units send 0, 0 until they have a fix. Sunrise there could be hours out.
+static bool no_fix(double lat, double lon) { return fabs(lat) < 0.01 && fabs(lon) < 0.01; }
+
 static void save_position(double lat, double lon, const char *from) {
-    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180 || no_fix(lat, lon)) return;
     bool first = isnan(boatLat);
     // Kept in flash when it moves about 3 miles, so a passage doesn't wear the flash out
     if (first || fabsf(boatLat - lat) > 0.05f || fabsf(boatLon - lon) > 0.05f / cosf(lat * M_PI / 180)) {
@@ -371,6 +408,7 @@ static void on_position(const tN2kMsg &msg) {
 }
 
 static const uint32_t AFTER_SUNRISE = 30 * 60;
+static const uint32_t SUN_WARN_MS = 15000;   // after start-up, time for the instruments to send the time and position
 // untick: the card's box is unticked. done: the last switch-off time dealt with (UTC seconds)
 struct SunSaved { uint16_t ref; uint8_t untick, spare; uint32_t done; };
 static SunSaved sun[MAX_CIRCUITS];
@@ -445,6 +483,17 @@ void sun_off_set(int circuit, bool ticked) {
     Log.printf("%s: off after sunrise %s\n", cfg.c[circuit].name, ticked ? "ticked" : "unticked");
 }
 
+// What's stopping the sunrise switch-off from working, if any circuit has it ticked
+static const char *sun_blocked() {
+    bool noTime = !hist_now();
+    if ((!noTime && !isnan(boatLat)) || millis() < SUN_WARN_MS) return nullptr;
+    for (int i = 0; i < cfg.n; i++) {
+        SunOff v;
+        if (sun_off_get(i, v) && v.ticked) return noTime ? "Time not set" : "No position";
+    }
+    return nullptr;
+}
+
 static void check_sun_off() {
     uint32_t now = hist_now();
     for (SunSaved &t : sun) {   // forget circuits no longer set up for this
@@ -458,7 +507,7 @@ static void check_sun_off() {
         SunSaved *t = sun_find(i);
         if (!t || t->untick) continue;
         const Unit *u = unit_get(c.unit, false);
-        if (!unit_live(u) || !u->known || unit_dup(u)) continue;   // wait till it can be switched
+        if (!unit_live(u) || !u->known || unit_dup(u) || !(u->avail & (1u << (c.ch - 1)))) continue;   // wait till it can be switched
         for (uint32_t d = now / 86400 - 1; d <= now / 86400; d++) {
             uint32_t off, sunset;
             if (!sun_off_at(d, off, sunset) || now < off || now >= sunset || t->done >= off) continue;
@@ -469,13 +518,14 @@ static void check_sun_off() {
             // Turned on by hand since then (the time wasn't known until now): leave it on
             if ((u->sawOn & bit) && now - (millis() - u->onSince[c.ch - 1]) / 1000 >= off) continue;
             Log.printf("30 minutes after sunrise: %s off\n", c.name);
-            want_switch(c.unit, c.ch, false);
+            want_switch(c.unit, c.ch, false, false);
         }
     }
 }
 
 static void sun_begin() {
     if (prefs.isKey("lat")) { boatLat = prefs.getFloat("lat", NAN); boatLon = prefs.getFloat("lon", NAN); }
+    if (no_fix(boatLat, boatLon)) boatLat = boatLon = NAN;   // saved by older firmware
     if (prefs.getBytesLength("sunoff") == sizeof(sun)) prefs.getBytes("sunoff", sun, sizeof(sun));
     if (prefs.isKey("suntimer")) prefs.remove("suntimer");   // from the older sunset timer
 }
@@ -536,6 +586,16 @@ static void on_status(const tN2kMsg &msg) {
 
     uint32_t live = on | fault;   // fault = switched on, output dead: counts as on for rules
     if (u->known) {
+        // Channels whose state wasn't known until now: as when first heard, no rules
+        uint32_t back = avail & ~u->avail;
+        for (int ch = 1; ch <= MAX_CH; ch++) {
+            uint32_t bit = 1u << (ch - 1);
+            if (!(back & bit)) continue;
+            uint32_t &since = u->onSince[ch - 1];
+            if (!(live & bit)) since = 0;
+            else if (!since) since = stamp(now);
+            u->sawOn &= ~bit;
+        }
         uint32_t changed = (live ^ (u->on | u->fault)) & avail & u->avail;
         for (int ch = 1; ch <= MAX_CH; ch++) {
             uint32_t bit = 1u << (ch - 1);
@@ -545,7 +605,7 @@ static void on_status(const tN2kMsg &msg) {
             }
             if (!(changed & bit)) continue;
             bool nowOn = live & bit;
-            u->onSince[ch - 1] = nowOn ? (now | 1) : 0;
+            u->onSince[ch - 1] = nowOn ? stamp(now) : 0;
             if (nowOn) u->sawOn |= bit; else u->sawOn &= ~bit;
             int i = config_find(instance, ch);
             if (under_test(instance, ch)) {
@@ -554,7 +614,7 @@ static void on_status(const tN2kMsg &msg) {
         }
     } else {
         u->sawOn = 0;
-        for (int ch = 1; ch <= MAX_CH; ch++) u->onSince[ch - 1] = (live & (1u << (ch - 1))) ? (now | 1) : 0;
+        for (int ch = 1; ch <= MAX_CH; ch++) u->onSince[ch - 1] = (live & (1u << (ch - 1))) ? stamp(now) : 0;
     }
 
     u->addr = msg.Source;
@@ -593,6 +653,7 @@ static void on_settings(const tN2kMsg &msg) {
             u->reason[2 * k] = b & 0x0F;
             u->reason[2 * k + 1] = b >> 4;
         }
+        u->reasonAt = stamp(millis());
         refresh_states();
         return;
     }
@@ -677,42 +738,142 @@ static void ask_settings() {
     }
 }
 
-// ---------- header warning and detail card ----------
+// ---------- clock battery ----------
 
-// Units used on this screen that have no signal or a duplicate ID, then a lost layout
+// Whether the clock chip's coin cell looked flat or missing when the screen was last powered
+// up. Only a power-up tests the cell, so the answer is kept through other restarts.
+static bool clockBattBad = false;
+
+static void check_clock_battery() {
+    clockBattBad = prefs.getBool("clkbatt", false);
+    int stopped = board_rtc_stopped();
+    bool bad = stopped == 1 || (clockBattBad && !(stopped == 0 && esp_reset_reason() == ESP_RST_POWERON));
+    if (bad != clockBattBad) prefs.putBool("clkbatt", bad);
+    clockBattBad = bad;
+    if (bad) Log.println("Clock battery flat or missing");
+}
+
+// ---------- alerts and detail card ----------
+
+// Each kind of alert has a set of problems that are on (which units, which battery alarms)
+// and those dismissed. A problem that clears is forgotten, so if it happens again it's new.
+enum { AL_LAYOUT, AL_DUP, AL_LOST, AL_BATTERY, AL_SUN, AL_CLOCK, AL_TEST, AL_KINDS };   // most serious first
+static_assert(AL_KINDS == MAX_ALERTS, "one alert of each kind");
+struct AlertSet {
+    uint32_t on[8], seen[8];   // 256 bits: one for each unit ID
+    uint32_t newAt;            // when a problem was last added
+    bool isNew;                // within WORDS_MS of that
+};
+static AlertSet alertSets[AL_KINDS];
+static bool bmvHeard = false;
+static const uint32_t WORDS_MS = 10000;   // a new alert shows in words in the header this long
+
+static void put_bit(uint32_t *set, uint8_t n) { set[n / 32] |= 1u << (n % 32); }
+
 static void update_alert() {
     static bool started = false;
     if (!started && millis() >= NOSIGNAL_MS) started = true;
+    uint32_t now[AL_KINDS][8] = {};
     char dup[48] = "", lost[48] = "";
-    int nd = 0, nl = 0;
-    uint8_t seen[MAX_CIRCUITS]; int ns = 0;
+    int nd = 0, nl = 0, dups = 0, losts = 0;
+    uint8_t done[MAX_CIRCUITS]; int ns = 0;
     for (int i = 0; i < cfg.n; i++) {
         uint8_t id = cfg.c[i].unit;
-        bool done = false;
-        for (int k = 0; k < ns; k++) done |= seen[k] == id;
-        if (done) continue;
-        seen[ns++] = id;
+        bool had = false;
+        for (int k = 0; k < ns; k++) had |= done[k] == id;
+        if (had) continue;
+        done[ns++] = id;
         const Unit *u = unit_get(id, false);
         if (unit_dup(u)) {
-            nd += snprintf(dup + nd, sizeof(dup) - nd, "%s%u", nd ? ", " : "", id);
+            put_bit(now[AL_DUP], id);
+            if (nd < (int)sizeof(dup)) nd += snprintf(dup + nd, sizeof(dup) - nd, "%s%u", dups++ ? ", " : "", id);
         } else if (started && !unit_live(u)) {
-            nl += snprintf(lost + nl, sizeof(lost) - nl, "%s%u", nl ? ", " : "", id);
+            put_bit(now[AL_LOST], id);
+            if (nl < (int)sizeof(lost)) nl += snprintf(lost + nl, sizeof(lost) - nl, "%s%u", losts++ ? ", " : "", id);
         }
-        if (nd >= (int)sizeof(dup) || nl >= (int)sizeof(lost)) break;
     }
+    bool noUnits = true;   // none at all, used on this screen or not
+    for (const Unit &u : units) if (u.used && unit_live(&u)) noUnits = false;
+    now[AL_LAYOUT][0] = cfg_lost;
+    now[AL_CLOCK][0] = clockBattBad;
+    now[AL_TEST][0] = testMode;
+    const char *sunWhy = sun_blocked();
+    now[AL_SUN][0] = sunWhy != nullptr;
     BmvData bd;
     uint32_t bage;
-    uint16_t alarm = bmv_data(bd, bage) ? bd.alarm : 0;
-    static uint16_t lastAlarm = 0;
-    if (alarm && alarm != lastAlarm) board_wake();   // a new battery alarm: light the screen
-    lastAlarm = alarm;
-    char text[96];
-    if (nd)            snprintf(text, sizeof(text), LV_SYMBOL_WARNING " Unit %s: two devices have this ID", dup);
-    else if (nl)       snprintf(text, sizeof(text), LV_SYMBOL_WARNING " No signal from unit %s", lost);
-    else if (alarm)    snprintf(text, sizeof(text), LV_SYMBOL_WARNING " Battery: %s", bmv_alarm_name(alarm));
-    else if (cfg_lost) snprintf(text, sizeof(text), LV_SYMBOL_WARNING " Saved layout lost: defaults shown");
-    else               text[0] = 0;
-    ui_set_alert(text);
+    bmvHeard = bmv_data(bd, bage);
+    now[AL_BATTERY][0] = bmvHeard ? bd.alarm : 0;
+
+    AlertInfo list[AL_KINDS] = {};
+    int n = 0;
+    const char *words = "";   // the most serious new alert
+    for (int k = 0; k < AL_KINDS; k++) {
+        AlertSet &s = alertSets[k];
+        // Out of Bluetooth range for a moment isn't the battery alarm clearing
+        bool unknown = k == AL_BATTERY && !bmvHeard;
+        bool any = false, unseen = false, added = false;
+        for (int w = 0; w < 8; w++) {
+            if (now[k][w] & ~s.on[w]) added = true;
+            if (!unknown) { s.on[w] = now[k][w]; s.seen[w] &= now[k][w]; }
+            any |= now[k][w] != 0;
+            unseen |= (now[k][w] & ~s.seen[w]) != 0;
+        }
+        if (added) { s.isNew = true; s.newAt = millis(); }
+        if ((!any && !unknown) || !unseen || millis() - s.newAt >= WORDS_MS) s.isNew = false;
+        if (!any) continue;
+        AlertInfo &a = list[n++];
+        a.seen = !unseen;
+        a.minor = k >= AL_SUN;   // these leave everything working, and a light left on is safe
+        const char *todo = "";
+        switch (k) {
+        case AL_LAYOUT:
+            strlcpy(a.what, "Layout lost", sizeof(a.what));
+            todo = "Load your backup from the setup page.";
+            break;
+        case AL_DUP:
+            snprintf(a.what, sizeof(a.what), dups > 1 ? "Units %s: two devices have each ID" : "Unit %s: two devices have this ID", dup);
+            todo = dups > 1 ? "Give one of each pair a different ID." : "Give one of them a different ID.";
+            break;
+        case AL_LOST:
+            if (noUnits) strlcpy(a.what, "No switch units present", sizeof(a.what));
+            else snprintf(a.what, sizeof(a.what), "No signal from unit%s %s", losts > 1 ? "s" : "", lost);
+            todo = noUnits || losts > 1 ? "Check their power and NMEA 2000 cables." : "Check its power and NMEA 2000 cable.";
+            break;
+        case AL_BATTERY: {
+            int len = snprintf(a.what, sizeof(a.what), "Battery: ");
+            for (int b = 0, c = 0; b < 16; b++) {
+                if (!(bd.alarm & (1u << b)) || len >= (int)sizeof(a.what)) continue;
+                len += snprintf(a.what + len, sizeof(a.what) - len, "%s%s", c++ ? ", " : "", bmv_alarm_name(1u << b));
+            }
+            todo = bd.alarm & (BMV_ALARM_LOW_V | BMV_ALARM_LOW_SOC) ? "Charge soon or switch things off." : "Set in the battery monitor.";
+            break;
+        }
+        case AL_SUN:
+            snprintf(a.what, sizeof(a.what), "%s: no sunrise switch-off", sunWhy);
+            todo = hist_now() ? "Turn on the chartplotter to get it." : "Open the setup page to set it.";
+            break;
+        case AL_CLOCK:
+            strlcpy(a.what, "Clock battery flat or missing", sizeof(a.what));
+            todo = "Fit a new coin cell in the screen.";
+            break;
+        case AL_TEST:
+            strlcpy(a.what, "Test data showing", sizeof(a.what));
+            todo = "Battery and tank readings are made up.";
+            break;
+        }
+        strlcpy(a.todo, todo, sizeof(a.todo));
+        if (added && k == AL_BATTERY) board_wake();   // light the screen
+        if (s.isNew && !words[0]) words = a.what;
+    }
+    ui_set_alerts(list, n, words);
+}
+
+void on_alerts_dismissed() {
+    for (int k = 0; k < AL_KINDS; k++) {
+        if (k == AL_BATTERY && !bmvHeard) continue;   // not on the list just now
+        memcpy(alertSets[k].seen, alertSets[k].on, sizeof(alertSets[k].seen));
+    }
+    update_alert();
 }
 
 static void fmt_age(char *buf, size_t len, uint32_t ms) {
@@ -763,6 +924,10 @@ void circuit_detail(int i, CircuitDetail &d) {
             if (u && u->lastSeen) { fmt_age(age, sizeof(age), now - u->lastSeen); state("No signal for %s", age); }
             else state("Unit %u not heard yet", c.unit);
             add("Check the switch unit's power and its NMEA 2000 cable.\n");
+            break;
+        case CS_NOCHANNEL:
+            state("Unit %u has no channel %u", c.unit, c.ch);
+            add("Check this circuit's channel on the setup page.\n");
             break;
         case CS_DUPLICATE:
             state("Two units have ID %u", c.unit);
@@ -836,7 +1001,7 @@ void units_summary(char *buf, size_t len) {
         if (!u.used || !u.lastSeen || n >= (int)len) continue;
         found++;
         uint32_t age = (millis() - u.lastSeen) / 1000;
-        n += snprintf(buf + n, len - n, "\nUnit %u: %d channels, ", u.id, highest_channel(u.avail));
+        n += snprintf(buf + n, len - n, "\nUnit %u: %d channels, ", u.id, highest_channel(unit_channels(&u)));
         if (n >= (int)len) break;
         if (unit_dup(&u)) n += snprintf(buf + n, len - n, "DUPLICATE ID: two devices (addresses %u and %u)", u.src[0].addr, u.src[1].addr);
         else if (unit_live(&u)) n += snprintf(buf + n, len - n, "OK%s", u.jumper ? ", sense-off jumper fitted" : "");
@@ -857,9 +1022,9 @@ void panel_state_json(String &out) {
         o["addr"] = u.addr;
         o["age"] = u.lastSeen ? (now - u.lastSeen) / 1000.0 : 9999;
         JsonArray ch = o["ch"].to<JsonArray>();
-        for (int c = 1; c <= highest_channel(u.avail); c++) {
+        for (int c = 1; c <= highest_channel(unit_channels(&u)); c++) {
             uint32_t bit = 1u << (c - 1);
-            ch.add(!(u.avail & bit) ? "-" : (u.fault & bit) ? "fault" : (u.on & bit) ? "on" : "off");
+            ch.add(board_lost(&u, c) ? "fault" : !(u.avail & bit) ? "-" : (u.fault & bit) ? "fault" : (u.on & bit) ? "on" : "off");
         }
         if (u.settingsKnown) o["sense"] = u.sense;
         else o["sense"] = nullptr;
@@ -878,6 +1043,7 @@ void panel_state_json(String &out) {
     w["ip"] = net_ip();
     w["host"] = net_host();
     d["test"] = testMode;
+    d["clockbatt"] = clockBattBad;
     serializeJson(d, out);
 }
 
@@ -893,8 +1059,9 @@ bool panel_apply_config(const String &json, char *err, size_t errlen) {
         int j = config_find(next.c[i].unit, next.c[i].ch);
         if (j >= 0) { latched[i] = faultLatched[j]; why[i] = faultWhy[j]; at[i] = faultAt[j]; }
     }
+    // Saved before it's used: if saving fails, the buttons and what they switch both stay as they were
+    if (!config_save(next)) { snprintf(err, errlen, "Couldn't save to the screen's memory"); return false; }
     cfg = next;
-    if (!config_save()) { snprintf(err, errlen, "Couldn't save to the screen's memory"); return false; }
     Log.printf("Layout saved: %u circuits\n", cfg.n);
     memset(tappedAt, 0, sizeof(tappedAt));
     memset(resetAt, 0, sizeof(resetAt));
@@ -968,10 +1135,9 @@ static void test_tick() {
 void panel_set_test(bool on) {
     if (on == testMode) return;
     testMode = on;
-    prefs.putBool("test", on);   // kept across restarts: "TEST DATA" shows in the header while on
+    prefs.putBool("test", on);   // kept across restarts: an alert shows while on
     memset(tanks, 0, sizeof(tanks));
     hist_demo(on);
-    ui_set_test_data(on);
     test_tick();
     Log.printf("Test data %s\n", on ? "on: made-up battery, tanks and history" : "off");
 }
@@ -1080,6 +1246,7 @@ void setup() {
     hist_begin();
     sun_begin();
     prefs.remove("draws");   // readings kept by the old current learning
+    check_clock_battery();   // before the time is set, which clears the chip's record
     if (uint32_t t = board_rtc_read()) hist_set_time(t, "the clock chip");
     else Log.println("Clock chip not set yet (or no coin cell)");
     if (prefs.getBool("test", false)) panel_set_test(true);
@@ -1104,12 +1271,13 @@ void loop() {
         check_timers();
         check_sun_off();
         check_test();
-        check_pending();
         test_tick();
         update_battery();
         ask_settings();
         ui_tick();
     }
+
+    check_pending();
 
     // Readings into the history every 10 s (means per hour are kept)
     static uint32_t lastSample = 0;

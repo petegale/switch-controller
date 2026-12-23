@@ -132,12 +132,36 @@ static void gt911_write_reg(uint16_t reg, uint8_t val) {
 static board_touch_hook_t touch_hook = nullptr;
 void board_set_touch_hook(board_touch_hook_t hook) { touch_hook = hook; }
 
+// The touch chip has stopped answering: reset it, as at start-up. Otherwise the screen would
+// look normal but ignore every touch until its power was cycled.
+static void recover_touch(bool ok) {
+    static uint32_t failedFrom = 0, triedAt = 0;
+    static int fails = 0;
+    static bool lost = false;
+    uint32_t now = millis();
+    if (ok) {
+        if (lost) Log.println("Touch working again");
+        lost = false;
+        fails = 0;
+        return;
+    }
+    if (!fails++) failedFrom = now;
+    // 20 failed reads in a row over 2 s; then again every 10 s
+    if (fails < 20 || now - failedFrom < 2000 || (lost && now - triedAt < 10000)) return;
+    Log.println("Touch not answering: resetting it");
+    lost = true;
+    expander_and_touch_reset();   // takes 0.4 s
+    if (asleep) set_backlight(false);
+    triedAt = millis();
+}
+
 static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
     static bool pressed = false;
     static int16_t lx = 0, ly = 0;
 
     uint8_t status;
     bool ok = gt911_read_reg(0x814E, &status, 1);
+    recover_touch(ok);
     if (!ok) {
         pressed = false;   // a failed read could hide the finger lifting: don't leave it pressed
     } else if (status & 0x80) {
@@ -173,6 +197,28 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
 }
 
 // ---------- LCD ----------
+// The LCD driver refills two small buffers in turn, choosing which by counting. Saving to flash
+// can make it miss a turn, and it never puts the count right: strips at the left edge then show
+// the wrong lines until a restart. So start the count again at each frame, where it is always
+// even when in step. The count is private to the driver (esp_rgb_panel_t.bb_eof_count in the
+// framework pinned in platformio.ini), so it's left alone unless it first behaves as expected.
+static const int BOUNCE_LINES = 10;
+static const size_t EOF_COUNT_AT = 0x120;
+
+static bool IRAM_ATTR on_vsync(esp_lcd_panel_handle_t p, const esp_lcd_rgb_panel_event_data_t *, void *) {
+    static uint32_t last = 0;
+    static int good = 0;
+    volatile uint32_t *count = (volatile uint32_t *)((uint8_t *)p + EOF_COUNT_AT);
+    uint32_t c = *count;
+    if (good < 5) {   // one frame's worth more each time, five times running: it is the count
+        good = c - last == LCD_H / BOUNCE_LINES ? good + 1 : 0;
+        last = c;
+        return false;
+    }
+    *count = 0;
+    return false;
+}
+
 static void lcd_init() {
     esp_lcd_rgb_panel_config_t cfg = {};
     cfg.clk_src = LCD_CLK_SRC_DEFAULT;
@@ -189,7 +235,7 @@ static void lcd_init() {
     cfg.data_width = 16;
     cfg.bits_per_pixel = 16;
     cfg.num_fbs = 1;
-    cfg.bounce_buffer_size_px = LCD_W * 10;   // keeps the picture stable while PSRAM is busy
+    cfg.bounce_buffer_size_px = LCD_W * BOUNCE_LINES;   // keeps the picture stable while PSRAM is busy
     cfg.dma_burst_size = 64;
     cfg.hsync_gpio_num = PIN_HSYNC;
     cfg.vsync_gpio_num = PIN_VSYNC;
@@ -200,6 +246,9 @@ static void lcd_init() {
     cfg.flags.fb_in_psram = 1;
 
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&cfg, &panel));
+    esp_lcd_rgb_panel_event_callbacks_t cbs = {};
+    cbs.on_vsync = on_vsync;
+    ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(panel, &cbs, NULL));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
 }
@@ -288,6 +337,13 @@ void board_init() {
 static const uint8_t RTC_ADDR = 0x51;
 static uint8_t bcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 static uint8_t to_bcd(uint8_t v) { return (uint8_t)((v / 10) << 4 | (v % 10)); }
+
+int board_rtc_stopped() {
+    Wire.beginTransmission(RTC_ADDR);
+    Wire.write(0x04);
+    if (Wire.endTransmission(false) != 0 || Wire.requestFrom(RTC_ADDR, (uint8_t)1) != 1) return -1;
+    return Wire.read() >> 7;
+}
 
 uint32_t board_rtc_read() {
     Wire.beginTransmission(RTC_ADDR);

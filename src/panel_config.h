@@ -40,7 +40,7 @@ extern PanelCfg cfg;
 
 void config_load();   // from flash (or its backup), or the defaults in circuits.h
 extern bool cfg_lost; // a saved layout existed but couldn't be read: the defaults are showing
-bool config_save();
+bool config_save(const PanelCfg &c);
 // Parse and check a layout. On failure, err says what's wrong and out is unchanged.
 bool config_from_json(const char *json, size_t len, PanelCfg &out, char *err, size_t errlen);
 void config_to_json(const PanelCfg &c, JsonObject obj);

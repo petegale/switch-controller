@@ -2,6 +2,7 @@
 #include "net.h"
 #include "circuits.h"
 #include <LittleFS.h>
+#include <Preferences.h>
 
 PanelCfg cfg;
 
@@ -188,36 +189,64 @@ static bool load_file(const char *path) {
     return true;
 }
 
+// Kept apart from the layout file, to tell a lost layout from a new screen
+static bool was_saved() {
+    Preferences p;
+    p.begin("layout", false);
+    bool b = p.getBool("saved", false);
+    p.end();
+    return b;
+}
+static void remember_saved() {
+    if (was_saved()) return;
+    Preferences p;
+    p.begin("layout", false);
+    p.putBool("saved", true);
+    p.end();
+}
+
+// The default names may not match this boat's wiring, so a lost layout shows plain
+// channel numbers instead
+static void set_lost() {
+    set_defaults(cfg);
+    for (int i = 0; i < cfg.n; i++) {
+        snprintf(cfg.c[i].name, NAME_LEN, "Unit %u.%u", cfg.c[i].unit, cfg.c[i].ch);
+        cfg.c[i].bulb = false;
+    }
+    cfg_lost = true;
+}
+
 void config_load() {
     set_defaults(cfg);
     // Don't format at the first sign of trouble: that would wipe a layout that might
     // still be read. Format only if it can't be mounted at all, so saving works again.
-    if (!LittleFS.begin(false)) {
-        Log.println("Flash file system damaged: formatting, using the default layout");
-        cfg_lost = true;
+    if (!LittleFS.begin(false) && !LittleFS.begin(false)) {
+        Log.println("Flash file system damaged: formatting");
         LittleFS.begin(true);
+        if (was_saved()) set_lost();
         return;
     }
     bool any = LittleFS.exists(CONFIG_FILE) || LittleFS.exists(CONFIG_BAK);
+    if (!any && was_saved()) { Log.println("Saved layout missing"); set_lost(); return; }
     if (!any) { Log.println("No saved layout: using the default"); return; }
     if (load_file(CONFIG_FILE)) {
         Log.printf("Layout loaded: %u circuits\n", cfg.n);
+        remember_saved();
         return;
     }
     if (load_file(CONFIG_BAK)) {
         Log.printf("Layout loaded from the backup: %u circuits\n", cfg.n);
         return;
     }
-    Log.println("Saved layout lost: using the default");
-    set_defaults(cfg);
-    cfg_lost = true;
+    Log.println("Saved layout lost: showing channel numbers");
+    set_lost();
 }
 
 // Write to a temporary file, then swap it in, keeping the previous layout as a backup,
 // so a power cut while saving can't leave no usable layout.
-bool config_save() {
+bool config_save(const PanelCfg &c) {
     JsonDocument doc;
-    config_to_json(cfg, doc.to<JsonObject>());
+    config_to_json(c, doc.to<JsonObject>());
     File f = LittleFS.open(CONFIG_TMP, "w");
     if (!f) return false;
     bool ok = serializeJson(doc, f) > 0;
@@ -229,5 +258,6 @@ bool config_save() {
     }
     if (!LittleFS.rename(CONFIG_TMP, CONFIG_FILE)) return false;
     cfg_lost = false;
+    remember_saved();
     return true;
 }

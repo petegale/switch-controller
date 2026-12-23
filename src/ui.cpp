@@ -2,6 +2,7 @@
 #include "panel_config.h"
 #include "board.h"
 #include "pages.h"
+#include "history.h"
 #include "waves.h"
 #include <lvgl.h>
 #include <lvgl_private.h>   // the touch's pressed object, to cancel it when a swipe starts
@@ -57,7 +58,7 @@ static const lv_font_t *f_name;   // the size in use: F->name, or F->name_s if t
 // ---------- colours ----------
 
 struct Palette {
-    uint32_t bg, wave, card, off, line, off_text, on, on_text, accent, label, fault, fault_text, fault_border, knob;
+    uint32_t bg, wave, card, off, line, off_text, on, on_text, accent, label, fault, fault_text, fault_border, warn, knob;
     uint8_t wave_strength;
 };
 static const Palette DAY = {
@@ -73,7 +74,8 @@ static const Palette DAY = {
     0x9DB1AD,   // quieter text: captions on cards and pages
     0xC4302B,   // switch in fault
     0xE6EEEB,   // text on a fault
-    0xFF7A78,   // fault outline and warnings
+    0xFF5C57,   // fault outline and red alerts
+    0xFFB45C,   // orange alerts: the same amber
     0xE6EEEB,   // slider and toggle knobs
     33,
 };
@@ -94,6 +96,7 @@ static const Palette NIGHT = {
     0x4A0B08,   // fault: darker than on, with bright stripes
     0xFF8A70,
     0xFF3020,
+    0xE0402A,   // orange alerts: between a red alert and the text, in brightness
     0xC03A30,
     38,
 };
@@ -130,19 +133,26 @@ static const int MIN_BRIGHTNESS = 20;
 
 static CircuitState st[MAX_CIRCUITS];
 static lv_obj_t *btns[MAX_CIRCUITS];
-static lv_obj_t *tags[MAX_CIRCUITS];   // FAULT / NO SIGNAL, under the name on each switch
+static lv_obj_t *tags[MAX_CIRCUITS];   // FAULT and so on, under the name on each switch
 static bool tag_big[MAX_CIRCUITS];     // room for the words (else just a mark)
 static lv_obj_t *timer_tags[MAX_CIRCUITS];   // "OFF 08:02", same place, while it's on and will switch off after sunrise
 static uint32_t timer_shown[MAX_CIRCUITS];    // the time each shows, 0 = hidden
-static lv_obj_t *alert_lbl = nullptr;  // warning in the header bar
-static char alert_text[96];
+static AlertInfo alerts[MAX_ALERTS];
+static int n_alerts = 0;
+static char alert_text[110];           // a new alert in words, or ""
+static bool words_minor = false;       // it's an orange one
+static lv_obj_t *alert_lbl = nullptr;  // shows it in the header bar
+static lv_obj_t *alert_btn = nullptr;  // then the triangle and count, left of the gear
+static lv_obj_t *alerts_card = nullptr;     // the list, when open
+static lv_obj_t *clock_lbl = nullptr;  // the time, at the right-hand end
+static char clock_text[8] = "--:--";
+static lv_obj_t *gear_btn = nullptr;
+static int bar_left;                   // where the title ends
 static lv_obj_t *batt_lbl = nullptr;   // battery reading in the header bar, same place
 static char batt_text[48];
 static lv_obj_t *main_scr = nullptr;   // the switch panel's screen (charts have their own)
 static lv_obj_t *tileview = nullptr;   // pages: switches, battery, tanks
 static lv_obj_t *dots[3];              // page dots in the header bar
-static lv_obj_t *test_lbl = nullptr;   // "TEST DATA" beside the title
-static bool test_shown = false;
 static const int N_PAGES = 3;
 static lv_obj_t *detail_card = nullptr;     // press-and-hold detail card, when open
 static int brightness = 100;
@@ -156,7 +166,7 @@ static lv_timer_t *setup_timer = nullptr;
 static lv_obj_t *confirm = nullptr;    // "Turn X on?" dialog, when open
 
 // Shared styles, so night mode can recolour everything at once
-static lv_style_t st_screen, st_bar, st_dot, st_edge, st_test, st_btn, st_btn_on, st_btn_fault, st_btn_offfault, st_tag_fault, st_btn_nosig, st_label, st_card,
+static lv_style_t st_screen, st_bar, st_dot, st_edge, st_btn, st_btn_on, st_btn_fault, st_btn_offfault, st_tag_fault, st_tag_warn, st_label, st_card,
                   st_slider_main, st_slider_ind, st_knob;
 
 // ---------- palette ----------
@@ -198,7 +208,6 @@ static void apply_palette() {
     lv_style_set_text_color(&st_bar, lv_color_hex(p.off_text));
     lv_style_set_bg_color(&st_dot, lv_color_hex(p.off_text));
     lv_style_set_bg_color(&st_edge, lv_color_hex(p.line));   // as dark as the outlines
-    lv_style_set_text_color(&st_test, lv_color_hex(p.accent));
     lv_style_set_bg_color(&st_btn, lv_color_hex(p.off));
     lv_style_set_border_color(&st_btn, lv_color_hex(p.line));
     lv_style_set_text_color(&st_btn, lv_color_hex(p.off_text));
@@ -209,12 +218,11 @@ static void apply_palette() {
     lv_style_set_text_color(&st_btn_fault, lv_color_hex(p.fault_text));
     lv_style_set_border_color(&st_btn_fault, lv_color_hex(p.fault));
     lv_style_set_outline_color(&st_btn_fault, lv_color_hex(p.fault_border));
-    // Faded but solid: waves showing through a button make it look tilted
-    lv_style_set_bg_color(&st_btn_nosig, lv_color_mix(lv_color_hex(p.off), lv_color_hex(p.bg), LV_OPA_40));
     lv_style_set_bg_image_opa(&st_btn_fault, night ? LV_OPA_COVER : LV_OPA_TRANSP);
     lv_style_set_outline_width(&st_btn_fault, night ? px(3) : 0);
     lv_style_set_outline_color(&st_btn_offfault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_tag_fault, lv_color_hex(p.fault_border));
+    lv_style_set_text_color(&st_tag_warn, lv_color_hex(p.warn));
     lv_style_set_text_color(&st_label, lv_color_hex(p.label));
     lv_style_set_bg_color(&st_card, lv_color_hex(p.card));
     lv_style_set_border_color(&st_card, lv_color_hex(p.line));
@@ -243,7 +251,6 @@ static void init_styles() {
     lv_style_set_bg_opa(&st_edge, LV_OPA_COVER);
     lv_style_init(&st_dot);
     lv_style_set_bg_opa(&st_dot, LV_OPA_COVER);
-    lv_style_init(&st_test);
 
     lv_style_init(&st_btn);
     lv_style_set_bg_opa(&st_btn, LV_OPA_COVER);
@@ -263,10 +270,8 @@ static void init_styles() {
     lv_style_init(&st_btn_offfault);   // off, but faulted last time it was on: red outline
     lv_style_set_outline_width(&st_btn_offfault, px(3));
     lv_style_set_outline_pad(&st_btn_offfault, -px(3));
+    lv_style_init(&st_tag_warn);       // an orange alert
     lv_style_init(&st_tag_fault);      // FAULT tag on an off switch: red text
-
-    lv_style_init(&st_btn_nosig);   // greyed out
-    lv_style_set_text_opa(&st_btn_nosig, LV_OPA_50);
 
     lv_style_init(&st_label);
 
@@ -399,7 +404,7 @@ static void sync_bulb(lv_obj_t *btn) {
 static void switch_event(lv_event_t *e) {
     lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (lv_obj_has_state(btn, LV_STATE_USER_3)) return;   // no signal or duplicate ID: hold for details
+    if (lv_obj_has_state(btn, LV_STATE_USER_3)) return;   // its unit or channel is missing: hold for details
     bool on = !lv_obj_has_state(btn, LV_STATE_CHECKED);
     if (cfg.c[idx].confirm) { open_confirm(idx, on); return; }
     on_switch(idx, on);   // shows the new state at once
@@ -491,6 +496,79 @@ static void open_detail(int idx) {
     }
 }
 
+// ---------- alerts card (tap the triangle in the header) ----------
+
+static void close_alerts() {
+    if (alerts_card) { lv_obj_delete_async(alerts_card); alerts_card = nullptr; }
+}
+
+// Red or orange; once dismissed, the given style, or the colour of what it's on
+static void alert_colour(lv_obj_t *o, bool seen, bool minor, lv_style_t *seen_style) {
+    lv_obj_remove_style(o, &st_tag_fault, 0);
+    lv_obj_remove_style(o, &st_tag_warn, 0);
+    if (!seen)           lv_obj_add_style(o, minor ? &st_tag_warn : &st_tag_fault, 0);
+    else if (seen_style) lv_obj_add_style(o, seen_style, 0);
+}
+
+static bool alerts_seen() {
+    for (int i = 0; i < n_alerts; i++) if (!alerts[i].seen) return false;
+    return true;
+}
+
+static void open_alerts() {
+    if (!n_alerts) return;
+    alerts_card = make_backdrop();
+    lv_obj_add_event_cb(alerts_card, [](lv_event_t *e) {
+        if (lv_event_get_target(e) == lv_event_get_current_target(e)) close_alerts();
+    }, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *card = make_card(alerts_card, px(600));
+    card_header(card, "Alerts", [](lv_event_t *) { close_alerts(); });
+    if (!alerts_seen()) {
+        lv_obj_t *top = lv_obj_get_child(card, 0);
+        lv_obj_set_style_pad_column(top, px(12), 0);
+        lv_obj_t *b = card_button(top, "Dismiss all", px(180), [](lv_event_t *) { close_alerts(); on_alerts_dismissed(); }, NULL);
+        lv_obj_set_height(b, px(52));
+        lv_obj_set_style_text_font(lv_obj_get_child(b, 0), F->light, 0);
+        lv_obj_move_to_index(b, 1);
+    }
+
+    lv_obj_t *list = lv_obj_create(card);
+    lv_obj_remove_style_all(list);
+    lv_obj_set_size(list, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_max_height(list, H - px(130), 0);   // scrolls if there are ever too many
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(list, px(16), 0);
+    for (int i = 0; i < n_alerts; i++) {
+        lv_obj_t *row = lv_obj_create(list);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(row, px(16), 0);
+        lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *mark = lv_label_create(row);
+        lv_label_set_text(mark, LV_SYMBOL_WARNING);
+        lv_obj_set_style_text_font(mark, F->gear, 0);
+        alert_colour(mark, alerts[i].seen, alerts[i].minor, &st_label);
+        lv_obj_t *col = lv_obj_create(row);
+        lv_obj_remove_style_all(col);
+        lv_obj_set_height(col, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(col, px(2), 0);
+        lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+        auto line = [&](const char *text, const lv_font_t *font) {
+            lv_obj_t *l = lv_label_create(col);
+            lv_label_set_text(l, text);
+            lv_obj_set_style_text_font(l, font, 0);
+            lv_obj_set_width(l, LV_PCT(100));
+            return l;
+        };
+        line(alerts[i].what, F->light);
+        lv_obj_add_style(line(alerts[i].todo, F->heading), &st_label, 0);
+    }
+}
+
 static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool bulb) {
     const CircuitCfg &c = cfg.c[idx];
     lv_obj_t *btn = lv_button_create(scr);
@@ -499,7 +577,7 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
     lv_obj_add_style(btn, &st_btn_on, LV_STATE_CHECKED);
     lv_obj_add_style(btn, &st_btn_fault, LV_STATE_USER_1);
     lv_obj_add_style(btn, &st_btn_offfault, LV_STATE_USER_2);
-    lv_obj_add_style(btn, &st_btn_nosig, LV_STATE_USER_3);   // no signal / duplicate: not LV_STATE_DISABLED, so press and hold still works
+    lv_obj_add_style(btn, &st_btn_offfault, LV_STATE_USER_3);   // unit or channel missing: not LV_STATE_DISABLED, so press and hold still works
     static lv_color_filter_dsc_t darker;   // pressed: darker, not see-through
     lv_color_filter_dsc_init(&darker, [](const lv_color_filter_dsc_t *, lv_color_t c, lv_opa_t o) { return lv_color_darken(c, o); });
     lv_obj_set_style_color_filter_dsc(btn, &darker, LV_STATE_PRESSED);
@@ -544,7 +622,7 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
         lv_obj_add_flag(t, LV_OBJ_FLAG_HIDDEN);
         return t;
     };
-    lv_obj_t *tag = add_tag();   // FAULT, NO SIGNAL
+    lv_obj_t *tag = add_tag();   // FAULT and so on
     timer_tags[idx] = add_tag();   // "OFF 08:02" while it's on and will switch off after sunrise
     timer_shown[idx] = 0;
 
@@ -1105,6 +1183,19 @@ static bool swipe_hook(lv_indev_t *indev, bool down, int x, int y) {
     return true;
 }
 
+// The time in the header: UK time, or dashes until it's known
+static void show_clock() {
+    char buf[sizeof(clock_text)] = "--:--";
+    if (time_t t = hist_now()) {
+        struct tm l;
+        localtime_r(&t, &l);
+        strftime(buf, sizeof(buf), "%H:%M", &l);
+    }
+    if (!strcmp(buf, clock_text)) return;
+    strcpy(clock_text, buf);
+    show_header_right();   // the figures differ in width
+}
+
 static void build() {
     lv_obj_t *scr = main_scr;
     if (edge_line) lv_anim_delete(edge_line, swipe_x_cb);
@@ -1148,44 +1239,59 @@ static void build() {
     lv_obj_set_pos(bar, 0, 0);
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
 
+    // Everything in the bar is one colour, apart from a new alert in red
+    char name[sizeof(cfg.title)];
+    strlcpy(name, cfg.title, sizeof(name));
+    for (char *c = name; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
     lv_obj_t *title = lv_label_create(bar);
-    lv_label_set_text(title, cfg.title);
-    lv_obj_set_style_text_font(title, F->light, 0);
+    lv_label_set_text(title, name);
+    lv_obj_set_style_text_font(title, F->name, 0);
+    int title_w = LV_MIN(text_width(name, F->name) + 1, px(300));
+    lv_obj_set_width(title, title_w);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
     lv_obj_align(title, LV_ALIGN_LEFT_MID, M, px(4));
 
-    // Right of the title, left of the gear: a warning (a unit with no signal, a lost
-    // layout) or, when there's none, the battery reading.
-    int slot_w = W - px(72) - (M - px(16)) - px(260);
+    bar_left = M + title_w + px(24);
+
+    clock_lbl = lv_label_create(bar);
+    lv_obj_set_style_text_font(clock_lbl, F->name, 0);
+    lv_label_set_text(clock_lbl, clock_text);
+
+    // Right of the title, left of the gear: a new alert in words, otherwise the battery
+    // reading and, if anything's wrong, the alerts triangle. Tap either alert for the list.
     alert_lbl = lv_label_create(bar);
     lv_obj_set_style_text_font(alert_lbl, F->heading, 0);
-    lv_obj_add_style(alert_lbl, &st_tag_fault, 0);
     lv_obj_set_style_text_align(alert_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(alert_lbl, slot_w);
     lv_label_set_long_mode(alert_lbl, LV_LABEL_LONG_DOT);
-    lv_obj_align(alert_lbl, LV_ALIGN_RIGHT_MID, -(M - px(16)) - px(72), px(4));
+    lv_obj_add_flag(alert_lbl, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(alert_lbl, px(12));
+    lv_obj_add_event_cb(alert_lbl, [](lv_event_t *) { open_alerts(); }, LV_EVENT_CLICKED, NULL);
+
+    alert_btn = lv_button_create(bar);
+    lv_obj_remove_style_all(alert_btn);
+    lv_obj_set_style_opa(alert_btn, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_t *mark = lv_label_create(alert_btn);
+    lv_label_set_text(mark, LV_SYMBOL_WARNING);
+    lv_obj_set_style_text_font(mark, F->gear, 0);
+    lv_obj_set_style_text_font(lv_label_create(alert_btn), F->name, 0);   // how many
+    lv_obj_add_event_cb(alert_btn, [](lv_event_t *) { open_alerts(); }, LV_EVENT_CLICKED, NULL);
+
     batt_lbl = lv_label_create(bar);
     lv_obj_set_style_text_align(batt_lbl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_width(batt_lbl, slot_w);
-    lv_obj_align(batt_lbl, LV_ALIGN_RIGHT_MID, -(M - px(16)) - px(72), px(4));
     // Tap the reading for the battery page
     lv_obj_add_flag(batt_lbl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(batt_lbl, px(12));
     lv_obj_set_style_opa(batt_lbl, LV_OPA_60, LV_STATE_PRESSED);
     lv_obj_add_event_cb(batt_lbl, [](lv_event_t *) { ui_go_page(1); }, LV_EVENT_CLICKED, NULL);
-    show_header_right();
 
-    lv_obj_t *gear = lv_button_create(bar);
-    lv_obj_remove_style_all(gear);
-    lv_obj_set_size(gear, px(64), BAR_H);
-    lv_obj_align(gear, LV_ALIGN_RIGHT_MID, -(M - px(16)), px(4));
-    lv_obj_set_ext_click_area(gear, px(8));
-    lv_obj_set_style_bg_opa(gear, LV_OPA_20, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(gear, lv_color_white(), LV_STATE_PRESSED);
-    lv_obj_t *gl = lv_label_create(gear);
+    gear_btn = lv_button_create(bar);
+    lv_obj_remove_style_all(gear_btn);
+    lv_obj_set_style_opa(gear_btn, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_t *gl = lv_label_create(gear_btn);
     lv_label_set_text(gl, LV_SYMBOL_SETTINGS);
     lv_obj_set_style_text_font(gl, F->gear, 0);
-    lv_obj_center(gl);
-    lv_obj_add_event_cb(gear, [](lv_event_t *) { ui_open_settings(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(gear_btn, [](lv_event_t *) { ui_open_settings(); }, LV_EVENT_CLICKED, NULL);
+    show_header_right();
 
     // Page dots, small, in the margin at the bottom of the screen; each can be tapped
     for (int i = 0; i < N_PAGES; i++) {
@@ -1207,24 +1313,8 @@ static void build() {
     }
     set_dots(0);
 
-    // "TEST DATA" beside the title while made-up readings are showing
-    lv_obj_update_layout(bar);
-    test_lbl = lv_label_create(bar);
-    lv_label_set_text(test_lbl, "TEST DATA");
-    lv_obj_set_style_text_font(test_lbl, F->heading, 0);
-    lv_obj_add_style(test_lbl, &st_test, 0);
-    lv_obj_align_to(test_lbl, title, LV_ALIGN_OUT_RIGHT_MID, px(20), 0);
-    if (!test_shown) lv_obj_add_flag(test_lbl, LV_OBJ_FLAG_HIDDEN);
-
     layout(page_obj[0], BAR_H + M_TOP);
     pages_build(page_obj[1], page_obj[2], BAR_H + M_TOP, M, M_BOT, G);
-}
-
-void ui_set_test_data(bool on) {
-    test_shown = on;
-    if (!test_lbl) return;
-    if (on) lv_obj_remove_flag(test_lbl, LV_OBJ_FLAG_HIDDEN);
-    else    lv_obj_add_flag(test_lbl, LV_OBJ_FLAG_HIDDEN);
 }
 
 // Call twice a second: live values on the pages, and back to the switches after
@@ -1251,6 +1341,7 @@ static void show_timers() {
 void ui_tick() {
     pages_refresh();
     show_timers();
+    show_clock();
     if (lv_display_get_inactive_time(NULL) < 120000) return;
     if (chart_is_open()) chart_close();
     if (current_page() != 0) ui_go_page(0);
@@ -1292,20 +1383,77 @@ void ui_create(int saved_brightness, bool saved_night) {
     apply_brightness();
 }
 
+// The right of the header, laid out from its right-hand end: battery, alerts, gear, time.
+// The gaps say what belongs together: widest beside the battery and the time, a little less
+// between the two icons, and least between the triangle and its number.
 static void show_header_right() {
-    if (!alert_lbl || !batt_lbl) return;
+    if (!alert_lbl || !batt_lbl || !gear_btn) return;
+    const int GAP = px(24), ICONS = px(16), COUNT = px(8);
+    bool words = alert_text[0];
+    // An icon as a button the height of the bar: touch reaches half way to the next icon
+    auto place = [&](lv_obj_t *btn, int edge, int w, int before, int after) {
+        lv_obj_set_size(btn, before + w + after, BAR_H);
+        lv_obj_align(btn, LV_ALIGN_RIGHT_MID, after - edge, px(4));
+        lv_obj_align(lv_obj_get_child(btn, 0), LV_ALIGN_LEFT_MID, before, 0);
+    };
+
+    lv_label_set_text(clock_lbl, clock_text);
+    lv_obj_align(clock_lbl, LV_ALIGN_RIGHT_MID, -M, px(4));
+    int edge = M + text_width(clock_text, F->name) + GAP;   // from the right of the screen
+    int gear_w = text_width(LV_SYMBOL_SETTINGS, F->gear);
+    place(gear_btn, edge, gear_w, ICONS / 2, GAP);
+    edge += gear_w;
+
     lv_label_set_text(alert_lbl, alert_text);
+    set_hidden(alert_lbl, !words);
+    if (words) alert_colour(alert_lbl, false, words_minor, nullptr);
+    lv_obj_set_width(alert_lbl, W - bar_left - edge - GAP);
+    lv_obj_align(alert_lbl, LV_ALIGN_RIGHT_MID, -edge - GAP, px(4));
+
+    set_hidden(alert_btn, words || !n_alerts);
+    if (n_alerts && !words) {
+        lv_obj_t *count = lv_obj_get_child(alert_btn, 1);
+        char num[4] = "";
+        int fresh = 0;   // dismissed ones aren't counted
+        for (int i = 0; i < n_alerts; i++) fresh += !alerts[i].seen;
+        if (fresh > 1) snprintf(num, sizeof(num), "%d", fresh);
+        lv_label_set_text(count, num);
+        int mark_w = text_width(LV_SYMBOL_WARNING, F->gear);
+        int w = mark_w + (num[0] ? COUNT + text_width(num, F->name) : 0);
+        place(alert_btn, edge + ICONS, w, GAP / 2, ICONS / 2);
+        lv_obj_align(count, LV_ALIGN_LEFT_MID, GAP / 2 + mark_w + COUNT, 0);
+        edge += ICONS + w;
+        // The most serious one not dismissed; if all are, the same as the rest of the bar
+        bool minor = true;
+        for (int i = 0; i < n_alerts; i++) if (!alerts[i].seen && !alerts[i].minor) minor = false;
+        for (int i = 0; i < 2; i++) alert_colour(lv_obj_get_child(alert_btn, i), alerts_seen(), minor, nullptr);
+    }
+    edge += GAP;
+    lv_obj_set_width(batt_lbl, W - edge - bar_left);
+    lv_obj_align(batt_lbl, LV_ALIGN_RIGHT_MID, -edge, px(4));
     // Larger, unless there are too many figures to fit
     lv_obj_set_style_text_font(batt_lbl, text_width(batt_text, F->name) <= lv_obj_get_style_width(batt_lbl, 0) ? F->name : F->heading, 0);
     lv_label_set_text(batt_lbl, batt_text);
-    if (alert_text[0]) lv_obj_add_flag(batt_lbl, LV_OBJ_FLAG_HIDDEN);
-    else               lv_obj_remove_flag(batt_lbl, LV_OBJ_FLAG_HIDDEN);
+    set_hidden(batt_lbl, words);
+    lv_obj_invalidate(lv_obj_get_parent(batt_lbl));   // the whole bar in one go: in pieces, a letter can lose its edge
 }
 
-void ui_set_alert(const char *text) {
-    if (!strcmp(text, alert_text)) return;
+void ui_set_alerts(const AlertInfo *a, int n, const char *words) {
+    char text[sizeof(alert_text)] = "";
+    if (words[0]) snprintf(text, sizeof(text), LV_SYMBOL_WARNING " %s", words);
+    bool same = n == n_alerts;
+    for (int i = 0; i < n; i++) if (!strcmp(a[i].what, words)) words_minor = a[i].minor;
+    for (int i = 0; same && i < n; i++)
+        same = a[i].seen == alerts[i].seen && !strcmp(a[i].what, alerts[i].what) && !strcmp(a[i].todo, alerts[i].todo);
+    if (same && !strcmp(text, alert_text)) return;
+    for (int i = 0; i < n; i++) alerts[i] = a[i];
+    n_alerts = n;
     strlcpy(alert_text, text, sizeof(alert_text));
     show_header_right();
+    if (same || !alerts_card) return;
+    lv_obj_delete(alerts_card);   // open: show the new list, or close if all is well
+    alerts_card = nullptr;
+    open_alerts();
 }
 
 void ui_set_battery(const char *text) {
@@ -1317,6 +1465,7 @@ void ui_set_battery(const char *text) {
 void ui_rebuild() {
     close_confirm();
     close_detail();
+    close_alerts();
     build();
 }
 
@@ -1327,7 +1476,8 @@ void ui_set_state(int circuit, CircuitState s) {
     // as drawn too: if the command was lost, the next refresh puts the button back.
     bool want_checked = (s == CS_ON || s == CS_FAULT || s == CS_BYPASS);
     if (!btn || (st[circuit] == s && lv_obj_has_state(btn, LV_STATE_CHECKED) == want_checked)) return;
-    bool wake = (s == CS_FAULT || s == CS_NOSIGNAL || s == CS_DUPLICATE);
+    bool missing = (s == CS_NOSIGNAL || s == CS_DUPLICATE || s == CS_NOCHANNEL);
+    bool wake = (s == CS_FAULT || missing);
     if (wake && st[circuit] != s) board_wake();   // a new problem: light the screen so it's seen
     st[circuit] = s;
     if (want_checked) lv_obj_add_state(btn, LV_STATE_CHECKED);
@@ -1336,12 +1486,13 @@ void ui_set_state(int circuit, CircuitState s) {
     else               lv_obj_remove_state(btn, LV_STATE_USER_1);
     if (s == CS_OFF_FAULT) lv_obj_add_state(btn, LV_STATE_USER_2);
     else                   lv_obj_remove_state(btn, LV_STATE_USER_2);
-    if (s == CS_NOSIGNAL || s == CS_DUPLICATE) lv_obj_add_state(btn, LV_STATE_USER_3);
-    else                                       lv_obj_remove_state(btn, LV_STATE_USER_3);
+    if (missing) lv_obj_add_state(btn, LV_STATE_USER_3);
+    else         lv_obj_remove_state(btn, LV_STATE_USER_3);
     sync_bulb(btn);
 
     // The button says what is wrong; press and hold says why. Small buttons get only a
-    // mark: the colour, outline or fading already say it.
+    // mark: the colour or outline already says it. A missing unit has no words here, as one
+    // alert in the header says it for all its buttons.
     lv_obj_t *tag = tags[circuit];
     bool big = tag_big[circuit];
     const char *text = nullptr;
@@ -1349,8 +1500,7 @@ void ui_set_state(int circuit, CircuitState s) {
         case CS_FAULT:
         case CS_OFF_FAULT: text = big ? "FAULT" : LV_SYMBOL_WARNING; break;
         case CS_BYPASS:    text = big ? "BYPASS" : "BYP"; break;
-        case CS_NOSIGNAL:  text = big ? "NO SIGNAL" : nullptr; break;
-        case CS_DUPLICATE: text = big ? "ID CLASH" : nullptr; break;
+        case CS_NOCHANNEL: text = big ? "MISSING" : nullptr; break;
         default: break;
     }
     lv_obj_remove_style(tag, &st_tag_fault, 0);

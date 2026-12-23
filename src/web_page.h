@@ -211,7 +211,7 @@ function morePage(){
   app.innerHTML=top_('More')+`
     <h2><label for=title>Title on the screen</label></h2><input type=text id=title maxlength=23 autocomplete=off value="${esc(cfg.title)}">
     <h2>Test data</h2>${tick('testdata','Show made-up battery and tank readings',info.test)}
-    <p class=quiet>For trying the battery and tank pages. The screen shows TEST DATA while it's on.</p>
+    <p class=quiet>For trying the battery and tank pages. The screen shows an alert while it's on.</p>
     <h2>Backup</h2><div class=stack><button class=wide data-download>Download the layout</button>
     <button class=wide data-upload>Load a layout file</button><input type=file id=file accept=".json,application/json" hidden></div>`;
 }
@@ -279,6 +279,7 @@ function live(){
     else ids.forEach(id=>{const u=unitInfo(id);
       if(!heard(u))w.push(`Unit ${id} isn't being heard. Check its power and NMEA 2000 cable.`);
       else if(u.duplicate)w.push(`Two units have ID ${id}. Give one of them a different ID.`)});
+    if(info.clockbatt)w.push("The screen's clock battery is flat or missing. If you've just fitted a new one, this goes the next time the screen is powered up.");
     $('warn').innerHTML=w.map(t=>`<p class=warn>${t}</p>`).join('');
   }
   const b=info.bmv||{},f=info.wifi||{};

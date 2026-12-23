@@ -31,3 +31,6 @@ void board_set_touch_hook(board_touch_hook_t hook);
 // stopped or was never set
 uint32_t board_rtc_read();
 void board_rtc_write(uint32_t epoch);
+// 1 if the clock chip says its clock has stopped (coin cell flat or missing), 0 if it's
+// been running, -1 if the chip didn't answer
+int board_rtc_stopped();

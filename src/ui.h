@@ -8,9 +8,10 @@ enum CircuitState {
     CS_ON,
     CS_FAULT,       // switched on but the output isn't live: red, still tappable
     CS_OFF_FAULT,   // switched off after a fault: off, with the FAULT tag until it next comes on fine
-    CS_NOSIGNAL,    // switch unit not heard: greyed out, can't be tapped
-    CS_DUPLICATE,   // two devices report this unit's ID: greyed out, can't be tapped
+    CS_NOSIGNAL,    // switch unit not heard: red outline with no words (an alert says why), can't be tapped
+    CS_DUPLICATE,   // two devices report this unit's ID: the same
     CS_BYPASS,      // switched off but the output is live (bypass fuse, stuck relay): on, BYPASS tag
+    CS_NOCHANNEL,   // the unit is there but hasn't got this channel: red outline with a tag, can't be tapped
 };
 
 // Build the switch panel from the layout in cfg, with saved settings
@@ -24,15 +25,21 @@ void ui_rebuild();
 // Show a circuit's state (index into cfg.c).
 void ui_set_state(int circuit, CircuitState st);
 
-// A warning in the header bar (a unit with no signal, a lost layout); "" for none.
-// While one shows, it takes the place of the battery reading.
-void ui_set_alert(const char *text);
+// Everything wrong at the moment, most serious first. A triangle in the header counts the new ones,
+// and a tap on it lists them. It takes the colour of the
+// most serious one not dismissed.
+struct AlertInfo {
+    char what[96];    // "No signal from unit 2"
+    char todo[56];    // "Check its power and NMEA 2000 cable."
+    bool seen;        // dismissed
+    bool minor;       // orange: everything works, but worth knowing. Otherwise red.
+};
+static const int MAX_ALERTS = 7;
+// words: a new alert, shown in the header in place of the battery reading; "" for none
+void ui_set_alerts(const AlertInfo *a, int n, const char *words);
 
 // Battery reading in the header bar, such as "14.4V +2.1A"; "" for none.
 void ui_set_battery(const char *text);
-
-// "TEST DATA" in the header bar while made-up readings show.
-void ui_set_test_data(bool on);
 
 // Show a page: 0 switches, 1 battery, 2 tanks.
 void ui_go_page(int page);
@@ -47,6 +54,9 @@ void ui_open_settings();
 void ui_close_setup();
 
 // ---- Defined in main.cpp, called by the UI ----
+
+// "Dismiss all" on the alerts card: every alert showing has been seen.
+void on_alerts_dismissed();
 
 // Someone tapped a switch (after confirming, if the circuit asks for it).
 void on_switch(int circuit, bool on);
