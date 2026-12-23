@@ -24,6 +24,8 @@
 LV_FONT_DECLARE(panel_font_bold_16);
 LV_FONT_DECLARE(panel_font_bold_20);
 LV_FONT_DECLARE(panel_font_bold_24);
+LV_FONT_DECLARE(warn_icon_21);
+LV_FONT_DECLARE(warn_icon_27);
 LV_FONT_DECLARE(panel_font_bold_30);
 LV_FONT_DECLARE(panel_font_24);
 LV_IMAGE_DECLARE(bulb_icon_s);
@@ -41,15 +43,17 @@ struct Fonts {
     const lv_font_t *light;     // detail card text
     const lv_font_t *text;      // settings text
     const lv_font_t *heading;   // smaller text on cards and pages
-    const lv_font_t *gear;      // settings gear in the header
+    const lv_font_t *big;       // icons on the alerts card, larger text on pages
+    const lv_font_t *icon;      // the gear in the header: close to the height of its text
+    const lv_font_t *warn;      // the alerts triangle beside it, a pixel smaller as it looks larger
     const lv_font_t *small;     // tags under a switch's name
 };
 static const Fonts FONTS_SMALL = {   // 800 x 480
-    &panel_font_bold_24, &panel_font_bold_20, &bulb_icon_s, &panel_font_24, &panel_font_28, &lv_font_montserrat_20, &lv_font_montserrat_28,
+    &panel_font_bold_24, &panel_font_bold_20, &bulb_icon_s, &panel_font_24, &panel_font_28, &lv_font_montserrat_20, &lv_font_montserrat_28, &lv_font_montserrat_22, &warn_icon_21,
     &panel_font_bold_16,
 };
 static const Fonts FONTS_LARGE = {   // 1024 x 600
-    &panel_font_bold_30, &panel_font_bold_24, &bulb_icon_l, &panel_font_30, &panel_font_36, &lv_font_montserrat_24, &lv_font_montserrat_36,
+    &panel_font_bold_30, &panel_font_bold_24, &bulb_icon_l, &panel_font_30, &panel_font_36, &lv_font_montserrat_24, &lv_font_montserrat_36, &lv_font_montserrat_28, &warn_icon_27,
     &panel_font_bold_20,
 };
 static const Fonts *F = &FONTS_SMALL;
@@ -548,7 +552,7 @@ static void open_alerts() {
         lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_t *mark = lv_label_create(row);
         lv_label_set_text(mark, LV_SYMBOL_WARNING);
-        lv_obj_set_style_text_font(mark, F->gear, 0);
+        lv_obj_set_style_text_font(mark, F->big, 0);
         alert_colour(mark, alerts[i].seen, alerts[i].minor, &st_label);
         lv_obj_t *col = lv_obj_create(row);
         lv_obj_remove_style_all(col);
@@ -1272,7 +1276,7 @@ static void build() {
     lv_obj_set_style_opa(alert_btn, LV_OPA_60, LV_STATE_PRESSED);
     lv_obj_t *mark = lv_label_create(alert_btn);
     lv_label_set_text(mark, LV_SYMBOL_WARNING);
-    lv_obj_set_style_text_font(mark, F->gear, 0);
+    lv_obj_set_style_text_font(mark, F->warn, 0);
     lv_obj_set_style_text_font(lv_label_create(alert_btn), F->name, 0);   // how many
     lv_obj_add_event_cb(alert_btn, [](lv_event_t *) { open_alerts(); }, LV_EVENT_CLICKED, NULL);
 
@@ -1289,7 +1293,7 @@ static void build() {
     lv_obj_set_style_opa(gear_btn, LV_OPA_60, LV_STATE_PRESSED);
     lv_obj_t *gl = lv_label_create(gear_btn);
     lv_label_set_text(gl, LV_SYMBOL_SETTINGS);
-    lv_obj_set_style_text_font(gl, F->gear, 0);
+    lv_obj_set_style_text_font(gl, F->icon, 0);
     lv_obj_add_event_cb(gear_btn, [](lv_event_t *) { ui_open_settings(); }, LV_EVENT_CLICKED, NULL);
     show_header_right();
 
@@ -1367,7 +1371,7 @@ void ui_create(int saved_brightness, bool saved_night) {
     lv_display_add_event_cb(lv_display_get_default(), [](lv_event_t *) { drawing = true; }, LV_EVENT_RENDER_START, NULL);
     lv_obj_add_style(scr, &st_screen, 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-    pages_init(F->small, F->heading, F->text, F->gear, &panel_font_36, &panel_font_44, W, H);
+    pages_init(F->small, F->heading, F->text, F->big, &panel_font_36, &panel_font_44, W, H);
 
     build();
     board_set_touch_hook(swipe_hook);
@@ -1390,7 +1394,8 @@ static void show_header_right() {
     if (!alert_lbl || !batt_lbl || !gear_btn) return;
     const int GAP = px(24), ICONS = px(16), COUNT = px(8);
     bool words = alert_text[0];
-    // An icon as a button the height of the bar: touch reaches half way to the next icon
+    // An icon as a button the height of the bar: touch reaches half way to the next icon, and
+    // right across the gap to the battery or the time
     auto place = [&](lv_obj_t *btn, int edge, int w, int before, int after) {
         lv_obj_set_size(btn, before + w + after, BAR_H);
         lv_obj_align(btn, LV_ALIGN_RIGHT_MID, after - edge, px(4));
@@ -1400,7 +1405,7 @@ static void show_header_right() {
     lv_label_set_text(clock_lbl, clock_text);
     lv_obj_align(clock_lbl, LV_ALIGN_RIGHT_MID, -M, px(4));
     int edge = M + text_width(clock_text, F->name) + GAP;   // from the right of the screen
-    int gear_w = text_width(LV_SYMBOL_SETTINGS, F->gear);
+    int gear_w = text_width(LV_SYMBOL_SETTINGS, F->icon);
     place(gear_btn, edge, gear_w, ICONS / 2, GAP);
     edge += gear_w;
 
@@ -1418,10 +1423,10 @@ static void show_header_right() {
         for (int i = 0; i < n_alerts; i++) fresh += !alerts[i].seen;
         if (fresh > 1) snprintf(num, sizeof(num), "%d", fresh);
         lv_label_set_text(count, num);
-        int mark_w = text_width(LV_SYMBOL_WARNING, F->gear);
+        int mark_w = text_width(LV_SYMBOL_WARNING, F->warn);
         int w = mark_w + (num[0] ? COUNT + text_width(num, F->name) : 0);
-        place(alert_btn, edge + ICONS, w, GAP / 2, ICONS / 2);
-        lv_obj_align(count, LV_ALIGN_LEFT_MID, GAP / 2 + mark_w + COUNT, 0);
+        place(alert_btn, edge + ICONS, w, GAP, ICONS / 2);
+        lv_obj_align(count, LV_ALIGN_LEFT_MID, GAP + mark_w + COUNT, 0);
         edge += ICONS + w;
         // The most serious one not dismissed; if all are, the same as the rest of the bar
         bool minor = true;

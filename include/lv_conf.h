@@ -21,6 +21,7 @@
 // 20 and 28 are used on the 4.3B (headings, gear); 24 and 36 on the 5B.
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_MONTSERRAT_22 1
 #define LV_FONT_MONTSERRAT_24 1
 #define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_MONTSERRAT_36 1

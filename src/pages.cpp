@@ -5,7 +5,8 @@
 #include <math.h>
 #include <time.h>
 
-LV_FONT_DECLARE(panel_font_60);   // digits only: the battery voltage
+LV_FONT_DECLARE(panel_font_60);   // digits, V and %: the battery voltage and tank levels
+LV_FONT_DECLARE(panel_font_75);   // the same, for tank levels on the 5"
 
 static const lv_font_t *f_small, *f_heading, *f_text, *f_big, *f_val_s, *f_val_l;
 static int W = 800, H = 480;
@@ -20,7 +21,10 @@ static uint32_t c_bg, c_card, c_panel, c_line, c_text, c_label, c_on, c_on_text,
 static lv_obj_t *batt_msg = nullptr;
 
 static const int MAX_TANKS = 6;
-struct TankCol { lv_obj_t *box, *name, *bar, *fill, *pct, *litres; int slot; };
+// Each tile is a tank: a deep shade up to the level, a bright line at the level and a gridline
+// every 20%. The lines stop short of the text, so nothing runs through it.
+static const int TANK_LINES = 4;
+struct TankCol { lv_obj_t *box, *name, *surf, *line[TANK_LINES], *pct, *litres; int slot; char drawn[72]; };
 static TankCol tc[MAX_TANKS];
 static lv_obj_t *tanks_page = nullptr, *tanks_msg = nullptr;
 static int tanks_shown = -1;
@@ -223,51 +227,38 @@ static void build_tanks(lv_obj_t *p, int top) {
         lv_obj_set_style_bg_opa(t.box, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(t.box, px(8), 0);
         lv_obj_set_style_border_width(t.box, 1, 0);
-        lv_obj_set_style_pad_ver(t.box, px(14), 0);
+        lv_obj_set_style_bg_grad_dir(t.box, LV_GRAD_DIR_VER, 0);   // both stops at the level: a sharp edge
         lv_obj_remove_flag(t.box, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(t.box, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(t.box, tank_clicked, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)k);
+        for (int i = 0; i <= TANK_LINES; i++) {
+            lv_obj_t *&l = i < TANK_LINES ? t.line[i] : t.surf;
+            l = plain(t.box);
+            lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+        }
         t.name = lv_label_create(t.box);
-        lv_obj_set_style_text_font(t.name, f_heading, 0);
-        lv_obj_set_style_text_letter_space(t.name, px(2), 0);
-        t.bar = lv_obj_create(t.box);
-        lv_obj_remove_style_all(t.bar);
-        lv_obj_set_style_bg_opa(t.bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(t.bar, px(10), 0);
-        lv_obj_set_style_clip_corner(t.bar, true, 0);
-        lv_obj_remove_flag(t.bar, LV_OBJ_FLAG_CLICKABLE);
-        t.fill = lv_obj_create(t.bar);
-        lv_obj_remove_style_all(t.fill);
-        lv_obj_set_style_bg_opa(t.fill, LV_OPA_COVER, 0);
-        lv_obj_remove_flag(t.fill, LV_OBJ_FLAG_CLICKABLE);
+        lv_label_set_long_mode(t.name, LV_LABEL_LONG_DOT);
         t.pct = lv_label_create(t.box);
-        lv_obj_set_style_text_font(t.pct, f_val_s, 0);
         t.litres = lv_label_create(t.box);
-        lv_obj_set_style_text_font(t.litres, f_heading, 0);
         lv_obj_add_flag(t.box, LV_OBJ_FLAG_HIDDEN);
     }
     tanks_msg = message(p, top);
     lv_label_set_text(tanks_msg, "No tank levels heard on NMEA 2000.");
 }
 
-// Lay the tank columns out for n tanks, centred
+// Place the tiles for n tanks, centred
 static void layout_tanks(int n) {
     int w = n ? (W - 2 * M - (n - 1) * G) / n : 0;
     w = min(w, (W - 2 * M - G) / 2);   // two or more fill the width; one takes half of it
     int x0 = (W - (n * w + (n - 1) * G)) / 2;
     int h = H - page_top - M_BOT;
-    int nameH = px(34), pctH = px(48), lH = px(30);
     for (int k = 0; k < MAX_TANKS; k++) {
         TankCol &t = tc[k];
         if (k >= n) { lv_obj_add_flag(t.box, LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_remove_flag(t.box, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_pos(t.box, x0 + k * (w + G), page_top);
         lv_obj_set_size(t.box, w, h);
-        lv_obj_align(t.name, LV_ALIGN_TOP_MID, 0, 0);
-        lv_obj_set_size(t.bar, w * 6 / 10, h - 2 * px(14) - nameH - pctH - lH);
-        lv_obj_align(t.bar, LV_ALIGN_TOP_MID, 0, nameH);
-        lv_obj_align(t.pct, LV_ALIGN_BOTTOM_MID, 0, -lH);
-        lv_obj_align(t.litres, LV_ALIGN_BOTTOM_MID, 0, 0);
     }
 }
 
@@ -300,13 +291,11 @@ static void restyle() {
     for (TankCol &t : tc) {
         if (!t.box) continue;
         lv_obj_set_style_text_color(t.box, lv_color_hex(c_text), 0);
-        lv_obj_set_style_text_color(t.name, lv_color_hex(c_label), 0);
         lv_obj_set_style_bg_color(t.box, lv_color_hex(c_panel), 0);
         lv_obj_set_style_border_color(t.box, lv_color_hex(c_line), 0);
-        lv_obj_set_style_bg_color(t.bar, lv_color_hex(c_bg), 0);
     }
     b_layout = -1;      // and the outline
-    tanks_shown = -1;   // recolour the fills on the next refresh
+    tanks_shown = -1;   // redraw the tanks on the next refresh
 }
 
 static void set_text(lv_obj_t *l, const char *t) {
@@ -376,33 +365,93 @@ static void refresh_battery() {
     }
 }
 
+static int text_w(const char *s, const lv_font_t *f) {
+    lv_point_t p;
+    lv_text_get_size(&p, s, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return p.x;
+}
+
 static void refresh_tanks() {
     if (!tanks_page) return;
     TankInfo t[MAX_TANKS];
     int n = boat_tanks(t, MAX_TANKS);
-    if (n != tanks_shown) {
+    bool moved = n != tanks_shown;
+    if (moved) {
         layout_tanks(n);
         if (n) lv_obj_add_flag(tanks_msg, LV_OBJ_FLAG_HIDDEN);
         else   lv_obj_remove_flag(tanks_msg, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_update_layout(tanks_page);
     }
-    char b[32];
+    tanks_shown = n;
+    if (!n) return;
+
+    // The largest text that fits every tank, so they all match
+    int w = lv_obj_get_width(tc[0].box) - 2, h = lv_obj_get_height(tc[0].box) - 2;   // inside the outline
+    int pad = n < 4 ? px(20) : px(10), room = w - 2 * pad;
+    const lv_font_t *big[] = { H >= 600 ? &panel_font_75 : &panel_font_60, f_val_l, f_val_s, f_text };
+    const lv_font_t *mid[] = { f_text, f_heading, f_small };
+    int fb = 0, fn = 0, fl = 0;
+    while (fb < 3 && text_w("100%", big[fb]) > room) fb++;
+    char litres[MAX_TANKS][32];
+    for (int k = 0; k < n; k++) {
+        litres[k][0] = 0;
+        if (t[k].capacity_l > 0) snprintf(litres[k], sizeof(litres[k]), "%.0f of %.0f L", t[k].capacity_l * t[k].level / 100, t[k].capacity_l);
+        char full[32];   // sized as if full, so it doesn't change size with the level
+        snprintf(full, sizeof(full), "%.0f of %.0f L", t[k].capacity_l, t[k].capacity_l);
+        while (fl < 2 && text_w(full, mid[fl]) > room) fl++;
+        while (fn < 1 && text_w(t[k].name, mid[fn]) > room) fn++;   // longer still: dots
+    }
+    for (int k = 0; k < n; k++)   // still too long: just what's in it
+        if (text_w(litres[k], mid[fl]) > room) snprintf(litres[k], sizeof(litres[k]), "%.0f L", t[k].capacity_l * t[k].level / 100);
+    int nameH = lv_font_get_line_height(mid[fn]), bigH = lv_font_get_line_height(big[fb]), litH = lv_font_get_line_height(mid[fl]);
+
     for (int k = 0; k < n; k++) {
         TankCol &c = tc[k];
         c.slot = t[k].slot;
-        set_text(c.name, t[k].name);
         float lv = t[k].level < 0 ? 0 : t[k].level > 100 ? 100 : t[k].level;
-        int bh = lv_obj_get_height(c.bar), bw = lv_obj_get_width(c.bar);
-        int fh = (int)(bh * lv / 100 + 0.5f);
-        lv_obj_set_size(c.fill, bw, fh);
-        lv_obj_set_pos(c.fill, 0, bh - fh);
-        if (n != tanks_shown || true) lv_obj_set_style_bg_color(c.fill, lv_color_hex(tank_colour(t[k].type)), 0);
-        snprintf(b, sizeof(b), "%.0f%%", t[k].level);
-        set_text(c.pct, b);
-        if (t[k].capacity_l > 0) snprintf(b, sizeof(b), "%.0f of %.0f L", t[k].capacity_l * t[k].level / 100, t[k].capacity_l);
-        else b[0] = 0;
-        set_text(c.litres, b);
+        int stop = 255 - (int)(lv * 2.55f + 0.5f), level = (h + 2) * stop / 256;
+        char pct[12], now[sizeof(c.drawn)];
+        snprintf(pct, sizeof(pct), "%.0f%%", t[k].level);
+        snprintf(now, sizeof(now), "%d %d %s %s %s", stop, t[k].type, pct, litres[k], t[k].name);
+        if (!moved && !strcmp(now, c.drawn)) continue;   // nothing to redraw
+        strcpy(c.drawn, now);
+
+        lv_color_t bright = lv_color_hex(tank_colour(t[k].type));
+        lv_color_t deep = lv_color_mix(bright, lv_color_hex(c_bg), night ? 75 : 95);
+        lv_obj_set_style_bg_main_stop(c.box, stop, 0);
+        lv_obj_set_style_bg_grad_stop(c.box, stop, 0);
+        lv_obj_set_style_bg_grad_color(c.box, deep, 0);
+
+        bool lit = litres[k][0];
+        int nameY = px(14), pctY = h - px(14) - (lit ? litH + px(5) : 0) - bigH;
+        lv_obj_set_style_text_font(c.name, mid[fn], 0);
+        lv_obj_set_style_text_font(c.pct, big[fb], 0);
+        lv_obj_set_style_text_font(c.litres, mid[fl], 0);
+        lv_obj_set_size(c.name, room, nameH);
+        lv_obj_set_pos(c.name, pad, nameY);
+        lv_obj_set_pos(c.pct, pad, pctY);
+        lv_obj_set_pos(c.litres, pad, pctY + bigH + px(5));
+        set_text(c.name, t[k].name);
+        set_text(c.pct, pct);
+        set_text(c.litres, litres[k]);
+
+        int nameW = LV_MIN(text_w(t[k].name, mid[fn]), room), pctW = text_w(pct, big[fb]), litW = text_w(litres[k], mid[fl]);
+        auto place = [&](lv_obj_t *l, int y, int th, lv_color_t col) {
+            int x0 = 0, x1 = w, r = px(8);
+            if (y < r || y + th > h - r) { x0 = r; x1 = w - r; }   // clear of the rounded corners
+            if (y + th > nameY && y < nameY + nameH) x0 = pad + nameW + px(12);
+            if (y + th > pctY && y < pctY + bigH) x0 = pad + pctW + px(12);
+            if (lit && y + th > pctY + bigH && y < h - px(12)) x0 = LV_MAX(x0, pad + litW + px(12));
+            lv_obj_set_pos(l, x0, LV_CLAMP(0, y, h - th));
+            lv_obj_set_size(l, LV_MAX(x1 - x0, 0), th);
+            lv_obj_set_style_bg_color(l, col, 0);
+        };
+        for (int i = 0; i < TANK_LINES; i++) {
+            int y = h * (i + 1) / (TANK_LINES + 1);
+            place(c.line[i], y, 1, y < level ? lv_color_hex(c_line) : lv_color_mix(bright, deep, LV_OPA_40));
+        }
+        place(c.surf, level - 1, px(4), bright);
     }
-    tanks_shown = n;
 }
 
 static void refresh_chart();
