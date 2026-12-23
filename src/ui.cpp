@@ -116,7 +116,6 @@ static int M;            // margin at the sides                     28
 static int M_TOP;        // gap under the header                    14
 static int M_BOT;        // margin at the bottom, with the page dots 40
 static int G;            // gap between buttons and panels          21
-static int GB;           // gap between the lights and the rest     32
 static int PAD;          // least space either side of a name       9
 static int ICON_GAP;     // between the bulb and the name           8
 
@@ -126,7 +125,6 @@ static void set_spacing() {
     M_TOP = px(14);
     M_BOT = px(40);
     G = px(21);
-    GB = px(32);
     PAD = px(9);
     ICON_GAP = px(8);
 }
@@ -676,7 +674,7 @@ static int text_width(const char *s, const lv_font_t *f) {
 static int bulb_height() { return (int)F->bulb->header.h + ICON_GAP + lv_font_get_line_height(f_name) + px(8); }
 
 static bool evaluate(const Block *bl, int k, Layout &L, int top) {
-    const int availW = W - 2 * M - (L.ncol - 1) * GB;
+    const int availW = W - 2 * M - (L.ncol - 1) * G;
     const int colH = H - top - M_BOT;
     int minw[MAX_BLOCKS], total = 0;
     bool halves = true;
@@ -721,7 +719,7 @@ static bool evaluate(const Block *bl, int k, Layout &L, int top) {
 
 static void layout(lv_obj_t *scr, int top) {
     f_name = F->name;
-    const int g = G, gb = GB;   // the usual gaps, put back at the end
+    const int g = G;   // the usual gap, put back at the end
     int step = 0;   // 1: smaller names, 2: smaller gaps too
 again:
     static Block bl[MAX_BLOCKS];
@@ -766,7 +764,7 @@ again:
     if (step < 2 && (best.smallest < 0 || thin < px(52))) {
         step++;
         f_name = F->name_s;
-        if (step == 2) { G = px(14); GB = px(24); }
+        if (step == 2) G = px(14);
         goto again;
     }
 
@@ -790,9 +788,9 @@ again:
             }
             row += (bk.n + cc - 1) / cc;
         }
-        x += best.colw[j] + GB;
+        x += best.colw[j] + G;
     }
-    G = g; GB = gb;
+    G = g;
 }
 
 // ---------- settings panel ----------
