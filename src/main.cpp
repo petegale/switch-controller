@@ -1133,6 +1133,9 @@ void run_command(const char *line) {
     else if (!strcmp(line, "memory")) print_memory("now");
     else if (!strcmp(line, "restart")) { Log.println("Restarting"); delay(200); ESP.restart(); }
     else if (!strcmp(line, "sun")) sun_report();
+    // For updates and the log over Wi-Fi. Shown on USB only, never in the log
+    else if (!strcmp(line, "password")) Serial.printf("Update password: %s\n", net_update_password());
+    else if (!strncmp(line, "password ", 9)) Log.println(net_set_update_password(line + 9) ? "Update password changed" : "Not changed: it needs 12 to 32 characters");
     else if (!strncmp(line, "position ", 9)) {
         float la, lo;
         if (sscanf(line + 9, "%f %f", &la, &lo) == 2) { save_position(la, lo, "a command"); sun_report(); }
@@ -1172,11 +1175,11 @@ void run_command(const char *line) {
         }, 1200, NULL);
         (void)t;
     }
-    else if (line[0]) Log.println("Commands: test on, test off, memory, restart, swipetest, pagetest, idletest, sun, position <lat> <lon>");
+    else if (line[0]) Log.println("Commands: test on, test off, memory, restart, swipetest, pagetest, idletest, sun, position <lat> <lon>, password (USB only), password <new one>");
 }
 
 static void serial_commands() {
-    static char line[32];
+    static char line[64];
     static int len = 0;
     while (Serial.available()) {
         char c = Serial.read();

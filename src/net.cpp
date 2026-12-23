@@ -9,14 +9,11 @@
 #include <esp_app_desc.h>
 #include <lwip/sockets.h>
 
-#ifndef OTA_PASSWORD
-#error "OTA_PASSWORD not set: it comes from ota_password.txt via set_ota_password.py"
-#endif
-
 LogOut Log;
 
 static Preferences *store = nullptr;
 static char ssid[33] = "";
+static char updatePw[33] = "";
 static char host[32] = "";
 static char hostLocal[40] = "";
 static bool otaStarted = false;
@@ -68,8 +65,30 @@ static void start_station(uint32_t ms = LOOK_MS) {
     WiFi.begin(ssid, store->getString("stapass", "").c_str());
 }
 
+const char *net_update_password() { return updatePw; }
+
+bool net_set_update_password(const char *p) {
+    size_t n = strlen(p);
+    if (n < 12 || n > 32 || !store->putString("updatepw", p)) return false;
+    strlcpy(updatePw, p, sizeof(updatePw));
+    if (otaStarted) ArduinoOTA.setPassword(updatePw);
+    return true;
+}
+
+// Made at random by each screen the first time, so there's none in the firmware
+static void load_update_password() {
+    strlcpy(updatePw, store->getString("updatepw", "").c_str(), sizeof(updatePw));
+    if (updatePw[0]) return;
+    static const char *A = "abcdefghjkmnpqrstuvwxyz23456789";
+    char b[17];
+    for (int i = 0; i < 16; i++) b[i] = A[esp_random() % 31];
+    b[16] = 0;
+    if (!net_set_update_password(b)) strlcpy(updatePw, b, sizeof(updatePw));   // not saved: good until a restart
+}
+
 void net_begin(Preferences &prefs) {
     store = &prefs;
+    load_update_password();
     uint64_t efuse = ESP.getEfuseMac();
     snprintf(host, sizeof(host), "switch-panel-%02x%02x", (uint8_t)(efuse >> 32), (uint8_t)(efuse >> 40));
     snprintf(hostLocal, sizeof(hostLocal), "%s.local", host);
@@ -144,7 +163,7 @@ void net_scan_json(String &out) {
 
 static void start_ota() {
     ArduinoOTA.setHostname(host);
-    ArduinoOTA.setPassword(OTA_PASSWORD);
+    ArduinoOTA.setPassword(updatePw);
     ArduinoOTA.setRebootOnSuccess(true);
     ArduinoOTA.setTimeout(4000);   // it tries 4 times: rides out about 15 s of bad Wi-Fi, not 4
     ArduinoOTA.onStart([] {
@@ -185,7 +204,7 @@ static void handle_telnet() {
         line[len] = 0;
         len = 0;
         if (!authed) {
-            if (!strcmp(line, OTA_PASSWORD)) {
+            if (!strcmp(line, updatePw)) {
                 authed = true;
                 // The firmware's fingerprint (start of its ELF SHA-256), to check an update went on
                 char sha[17];

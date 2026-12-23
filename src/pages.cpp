@@ -6,7 +6,7 @@
 #include <time.h>
 
 LV_FONT_DECLARE(panel_font_60);   // digits, V and %: the battery voltage and tank levels
-LV_FONT_DECLARE(panel_font_75);   // the same, for tank levels on the 5"
+LV_FONT_DECLARE(panel_font_75);   // the same, for the 5"
 
 static const lv_font_t *f_small, *f_heading, *f_text, *f_big, *f_val_s, *f_val_l;
 static int W = 800, H = 480;
@@ -128,14 +128,15 @@ static void build_battery(lv_obj_t *p, int top) {
     lv_obj_center(b_alarm_lbl);
     lv_obj_add_flag(b_alarm, LV_OBJ_FLAG_HIDDEN);
 
-    // Voltage much the largest; the rest one size, smaller
-    const lv_font_t *second = H >= 600 ? &lv_font_montserrat_36 : &lv_font_montserrat_28;
+    // Voltage much the largest, the same as the tank levels; the rest one size, 60% of it
+    const lv_font_t *first = H >= 600 ? &panel_font_75 : &panel_font_60;
+    const lv_font_t *second = H >= 600 ? &lv_font_montserrat_44 : &lv_font_montserrat_36;
     // Voltage and current share one panel; each is its own tap target, lit when pressed
     b_left = plain(p);
     lv_obj_set_style_bg_opa(b_left, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(b_left, px(8), 0);
     lv_obj_set_style_clip_corner(b_left, true, 0);
-    make_btile(bt[BT_V], b_left, "VOLTAGE", &panel_font_60, HM_VOLTS, false);
+    make_btile(bt[BT_V], b_left, "VOLTAGE", first, HM_VOLTS, false);
     make_btile(bt[BT_A], b_left, "CURRENT", second, HM_AMPS, true);
     for (int k : { BT_V, BT_A }) {
         lv_obj_set_style_bg_opa(bt[k].box, LV_OPA_TRANSP, 0);
@@ -184,7 +185,7 @@ static void layout_battery(bool alarm, bool aux) {
     lv_obj_set_size(b_left, lw, h);
     lv_obj_set_style_border_width(b_left, alarm ? 3 : 1, 0);
     lv_obj_set_style_border_color(b_left, lv_color_hex(alarm ? c_alert : c_line), 0);
-    int vh = h * 58 / 100;
+    int vh = h * (alarm ? 52 : 58) / 100;   // an alarm leaves less height: the current needs its share
     lv_obj_set_pos(bt[BT_V].box, 0, 0);
     lv_obj_set_size(bt[BT_V].box, LV_PCT(100), vh);
     lv_obj_set_pos(bt[BT_A].box, 0, vh);

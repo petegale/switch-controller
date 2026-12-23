@@ -25,6 +25,7 @@
 #define LV_FONT_MONTSERRAT_24 1
 #define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_MONTSERRAT_36 1
+#define LV_FONT_MONTSERRAT_44 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_20
 
 #define LV_USE_LOG 0

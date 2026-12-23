@@ -5,7 +5,8 @@
 // Joining your own Wi-Fi (home or boat), for development while the screen is on 12 V:
 //  - firmware updates over Wi-Fi (espota, port 3232), password protected
 //  - the log and commands over Wi-Fi (telnet port 23), same password
-// The password is made at build time and kept in ota_password.txt, which isn't in git.
+// Each screen makes its own password at random and keeps it in flash, so none is in the firmware.
+// Type "password" in the USB console to see it, or "password <new one>" to change it.
 // The screen is found as switch-panel-XXXX.local, XXXX as in its setup network's name.
 // Nothing here runs unless a Wi-Fi network has been saved on the setup page.
 
@@ -13,6 +14,8 @@ static const char *UK_TZ = "GMT0BST,M3.5.0/1,M10.5.0";   // UK time with summer 
 
 void net_begin(Preferences &prefs);
 void net_loop();
+const char *net_update_password();
+bool net_set_update_password(const char *p);     // 12 to 32 characters; false if not, or not saved
 bool net_configured();                           // a network is saved
 bool net_set(const char *ssid, const char *pass, char *err, size_t errlen);   // "" ssid forgets it
 const char *net_ssid();
