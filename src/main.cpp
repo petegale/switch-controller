@@ -194,6 +194,7 @@ static void update_alert();
 static void refresh_states() {
     uint32_t now = millis();
     forget_old_reasons();
+    for (Unit &u : units) if (u.used && !unit_dup(&u)) u.dupUntil = 0;   // or it would seem to be in the future again after 25 days
     update_alert();
     for (int i = 0; i < cfg.n; i++) {
         CircuitState s = shown_state(i);
@@ -694,7 +695,7 @@ static void on_tank(const tN2kMsg &msg) {
 static void on_time(const tN2kMsg &msg) {
     unsigned char sid; uint16_t days; double secs; tN2kTimeSource src;
     if (!ParseN2kPGN126992(msg, sid, days, secs, src) || N2kIsNA(secs) || days == 0xFFFF) return;
-    hist_set_time((uint32_t)days * 86400UL + (uint32_t)secs, "NMEA 2000");
+    hist_bus_time((uint32_t)days * 86400UL + (uint32_t)secs);
 }
 
 int boat_tanks(TankInfo *out, int max) {
@@ -962,7 +963,7 @@ void circuit_detail(int i, CircuitDetail &d) {
 }
 
 static void n2k_begin() {
-    uint32_t unique = (uint32_t)(ESP.getEfuseMac() & 0x1FFFFF);
+    uint32_t unique = (uint32_t)(ESP.getEfuseMac() >> 24) & 0x1FFFFF;   // the MAC's last 3 bytes: the first 3 are the maker's
     char serial[16];
     snprintf(serial, sizeof(serial), "%06lX", (unsigned long)unique);
 
@@ -993,22 +994,6 @@ const char *setup_ssid() { return web_ssid(); }
 const char *setup_password() { return web_password(); }
 const char *setup_url() { return web_url(); }
 const char *setup_home_wifi() { return web_on_home() ? net_ssid() : nullptr; }
-
-void units_summary(char *buf, size_t len) {
-    int n = snprintf(buf, len, "Switch units heard:");
-    int found = 0;
-    for (const Unit &u : units) {
-        if (!u.used || !u.lastSeen || n >= (int)len) continue;
-        found++;
-        uint32_t age = (millis() - u.lastSeen) / 1000;
-        n += snprintf(buf + n, len - n, "\nUnit %u: %d channels, ", u.id, highest_channel(unit_channels(&u)));
-        if (n >= (int)len) break;
-        if (unit_dup(&u)) n += snprintf(buf + n, len - n, "DUPLICATE ID: two devices (addresses %u and %u)", u.src[0].addr, u.src[1].addr);
-        else if (unit_live(&u)) n += snprintf(buf + n, len - n, "OK%s", u.jumper ? ", sense-off jumper fitted" : "");
-        else n += snprintf(buf + n, len - n, "not heard for %lu s", (unsigned long)age);
-    }
-    if (!found) snprintf(buf, len, "No switch units heard yet. Check the NMEA 2000 cables.");
-}
 
 void panel_state_json(String &out) {
     JsonDocument d;
@@ -1299,6 +1284,7 @@ void loop() {
     serial_commands();
     net_loop();
 
+    if (web_page_loaded()) ui_setup_loaded();
     if (web_loop()) {
         Log.println("Setup page idle for 15 minutes");
         ui_close_setup();

@@ -159,7 +159,7 @@ static void build_battery(lv_obj_t *p, int top) {
     make_btile(bt[BT_AUX], p, "STARTER BATTERY", second, HM_AUX, false);
 
     batt_msg = message(p, top);
-    lv_label_set_text(batt_msg, "No battery monitor set up.\nAdd the BMV's key on the setup page\n(gear, then Set up circuits).");
+    lv_label_set_text(batt_msg, "No battery monitor set up.\nAdd the BMV's key on the setup page\n(gear, then Set up from phone).");
 }
 
 // Place the tiles: the banner pushes everything down; with no aux, current and charge share the right

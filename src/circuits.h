@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 // Factory default layout, used until a layout is saved from the setup page
-// (gear, then "Set up circuits"). After that the saved layout is used instead.
+// (gear, then "Set up from phone"). After that the saved layout is used instead.
 
 static const char *DEFAULT_TITLE = "KELPIE";
 

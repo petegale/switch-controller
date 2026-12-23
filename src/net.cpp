@@ -146,6 +146,7 @@ static void start_ota() {
     ArduinoOTA.setHostname(host);
     ArduinoOTA.setPassword(OTA_PASSWORD);
     ArduinoOTA.setRebootOnSuccess(true);
+    ArduinoOTA.setTimeout(4000);   // it tries 4 times: rides out about 15 s of bad Wi-Fi, not 4
     ArduinoOTA.onStart([] {
         // The upload blocks the loop for ~20 s: stop the loop watchdog restarting us
         disableLoopWDT();

@@ -10,6 +10,7 @@ void web_init(Preferences &prefs);   // network name and saved password; call on
 bool web_start();                    // Wi-Fi on, page served
 void web_stop();                     // Wi-Fi off
 bool web_loop();                     // call often; true once it's been idle too long
+bool web_page_loaded();              // true once each time a phone loads the page
 const char *web_ssid();
 const char *web_password();
 const char *web_url();

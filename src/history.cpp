@@ -91,8 +91,7 @@ static void save() {
     bool ok = f.write((const uint8_t *)real, sizeof(Store)) == sizeof(Store);
     f.close();
     if (ok) {
-        LittleFS.remove(FILE_NAME);
-        LittleFS.rename(FILE_TMP, FILE_NAME);
+        LittleFS.rename(FILE_TMP, FILE_NAME);   // replaces the old one in one step: a power cut leaves one or the other
     }
 }
 
@@ -127,6 +126,33 @@ void hist_set_time(uint32_t epoch, const char *from) {
     if (strcmp(from, "the clock chip")) board_rtc_write(epoch);
     if (first) place_pending();
     if (first && demoOn) hist_demo(true);   // remake the test history around the real time
+}
+
+// Time from the instruments, about once a second. One wrong message at night could look like
+// morning and switch the anchor light off, so a change of over a minute has to be repeated,
+// with nothing agreeing with the present time, for a minute first.
+void hist_bus_time(uint32_t epoch) {
+    static uint32_t offset = 0, since = 0, last = 0;
+    static bool waiting = false;
+    uint32_t now = hist_now(), ms = millis();
+    int32_t diff = (int32_t)(epoch - now);
+    if (!now || (diff < 60 && diff > -60)) {
+        waiting = false;
+        hist_set_time(epoch, "NMEA 2000");
+        return;
+    }
+    if (epoch < 1700000000UL) return;   // not a real date
+    int32_t moved = (int32_t)(diff - (int32_t)offset);
+    if (!waiting || moved > 5 || moved < -5 || ms - last > 30000) {
+        waiting = true;
+        offset = diff;
+        since = ms;
+        Log.printf("NMEA 2000 time is %ld s different: waiting to see if it lasts\n", (long)diff);
+    }
+    last = ms;
+    if (ms - since < 60000) return;
+    waiting = false;
+    hist_set_time(epoch, "NMEA 2000");
 }
 
 // The time is now known: file the readings kept since power-on under their real hours
@@ -226,6 +252,8 @@ static void update_day(Store *s, uint32_t day) {
 }
 
 void hist_loop() {
+    // Move the starting point on, so millis() going back to 0 after 49.7 days can't upset the clock
+    if (timeBase && millis() - timeBaseAt >= 3600000UL) { timeBase += 3600; timeBaseAt += 3600000UL; }
     uint32_t now = hist_now();
     if (!real || !now) return;
     uint32_t h = now / 3600;

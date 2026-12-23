@@ -69,12 +69,14 @@ void on_settings_changed(int brightness, bool night);
 bool on_setup_open();
 void on_setup_close();
 
-// For the setup panel: Wi-Fi details and a line per switch unit heard.
+// A phone has loaded the setup page: say to keep the panel open instead of showing the codes.
+void ui_setup_loaded();
+
+// For the setup panel: Wi-Fi details.
 const char *setup_ssid();
 const char *setup_password();
 const char *setup_url();
 const char *setup_home_wifi();   // your Wi-Fi's name if the page is served on it, else nullptr
-void units_summary(char *buf, size_t len);
 
 // What a circuit's detail card says (press and hold a switch), most important first.
 struct CircuitDetail {

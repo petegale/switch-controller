@@ -4,6 +4,7 @@
 #include "pages.h"
 #include "history.h"
 #include "waves.h"
+#include "overlay.h"
 #include <lvgl.h>
 #include <lvgl_private.h>   // the touch's pressed object, to cancel it when a swipe starts
 #include <string.h>
@@ -162,9 +163,8 @@ static bool night = false;
 
 static lv_obj_t *dimmer = nullptr;     // dark overlay for brightness
 static lv_obj_t *settings = nullptr;   // settings panel (with backdrop), when open
-static lv_obj_t *setup_panel = nullptr;      // circuit setup panel, when open
-static lv_obj_t *units_lbl = nullptr;  // switch units list on the setup panel
-static lv_timer_t *setup_timer = nullptr;
+static lv_obj_t *setup_panel = nullptr;      // setup panel, when open
+static lv_obj_t *setup_body = nullptr;       // what's under its title: the codes, or "keep this open"
 static lv_obj_t *confirm = nullptr;    // "Turn X on?" dialog, when open
 
 // Shared styles, so night mode can recolour everything at once
@@ -305,12 +305,15 @@ static lv_obj_t *make_card(lv_obj_t *backdrop, int width) {
     return card;
 }
 
+static bool swiping();
+
 static lv_obj_t *make_backdrop() {
+    overlay_begin(!swiping());   // finished by overlay_show, once the card is filled in
     lv_obj_t *b = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(b);
     lv_obj_set_size(b, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(b, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_60, 0);
+    lv_obj_set_style_bg_opa(b, OVERLAY_OPA, 0);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     return b;
 }
@@ -356,7 +359,7 @@ static int confirm_idx = -1;
 static bool confirm_on = false;
 
 static void close_confirm() {
-    if (confirm) { lv_obj_delete_async(confirm); confirm = nullptr; }
+    if (confirm) { overlay_close(confirm); confirm = nullptr; }
 }
 
 static void open_confirm(int idx, bool on) {
@@ -387,6 +390,7 @@ static void open_confirm(int idx, bool on) {
         if (confirm_idx >= 0 && confirm_idx < cfg.n) on_switch(confirm_idx, confirm_on);
     }, NULL);
     lv_obj_add_style(yes, &st_btn_on, 0);
+    overlay_show(confirm);
 }
 
 // ---------- switches ----------
@@ -415,7 +419,7 @@ static void switch_event(lv_event_t *e) {
 // ---------- detail card (press and hold a switch) ----------
 
 static void close_detail() {
-    if (detail_card) { lv_obj_delete_async(detail_card); detail_card = nullptr; }
+    if (detail_card) { overlay_close(detail_card); detail_card = nullptr; }
 }
 
 // "Turn off 30 mins after sunrise": the whole row can be tapped
@@ -496,12 +500,13 @@ static void open_detail(int idx) {
         sun_row(card, idx, v);
         if (!v.next) lv_obj_add_style(line("Needs the time and position from the chartplotter once.", F->heading), &st_label, 0);
     }
+    overlay_show(detail_card);
 }
 
 // ---------- alerts card (tap the triangle in the header) ----------
 
 static void close_alerts() {
-    if (alerts_card) { lv_obj_delete_async(alerts_card); alerts_card = nullptr; }
+    if (alerts_card) { overlay_close(alerts_card); alerts_card = nullptr; }
 }
 
 // Red or orange; once dismissed, the given style, or the colour of what it's on
@@ -569,6 +574,7 @@ static void open_alerts() {
         line(alerts[i].what, F->light);
         lv_obj_add_style(line(alerts[i].todo, F->heading), &st_label, 0);
     }
+    overlay_show(alerts_card);
 }
 
 static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool bulb) {
@@ -737,7 +743,7 @@ again:
 
     if (k == 0) {
         lv_obj_t *hint = lv_label_create(scr);
-        lv_label_set_text(hint, "No circuits set up yet.\nTap " LV_SYMBOL_SETTINGS " then Set up circuits.");
+        lv_label_set_text(hint, "No switches set up yet.\nTap " LV_SYMBOL_SETTINGS " then Set up from phone.");
         lv_obj_add_style(hint, &st_label, 0);
         lv_obj_set_style_text_font(hint, F->heading, 0);
         lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
@@ -796,7 +802,7 @@ again:
 // ---------- settings panel ----------
 
 static void close_settings() {
-    if (settings) { lv_obj_delete_async(settings); settings = nullptr; }
+    if (settings) { overlay_close(settings); settings = nullptr; }
 }
 
 static void brightness_event(lv_event_t *e) {
@@ -825,6 +831,7 @@ static lv_obj_t *settings_row(lv_obj_t *card, const char *text) {
     return row;
 }
 
+static const char SETUP_TEXT[] = "Set up from phone";   // the button, and the title of the card it opens
 static void open_setup();
 
 void ui_open_settings() {
@@ -861,106 +868,113 @@ void ui_open_settings() {
     // Night mode
     row = settings_row(card, "Night mode");
     lv_obj_t *sw = lv_switch_create(row);
+    lv_obj_remove_style_all(sw);   // LVGL's own style fades to the colour it had before night mode changed it
     lv_obj_add_style(sw, &st_slider_main, LV_PART_MAIN);
     lv_obj_add_style(sw, &st_slider_ind, (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_add_style(sw, &st_knob, LV_PART_KNOB);
+    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_KNOB);
     lv_obj_set_style_pad_all(sw, -px(4), LV_PART_KNOB);
     lv_obj_set_size(sw, px(96), px(48));
     if (night) lv_obj_add_state(sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, night_event, LV_EVENT_VALUE_CHANGED, NULL);
 
-    // Set up circuits: the whole row is the button
-    row = settings_row(card, "Set up circuits");
-    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(row, lv_color_white(), LV_STATE_PRESSED);
-    lv_obj_set_style_bg_opa(row, LV_OPA_10, LV_STATE_PRESSED);
-    lv_obj_t *arrow = lv_label_create(row);
-    lv_label_set_text(arrow, LV_SYMBOL_RIGHT);
-    lv_obj_set_style_text_font(arrow, F->heading, 0);
-    lv_obj_add_event_cb(row, [](lv_event_t *) { close_settings(); open_setup(); }, LV_EVENT_CLICKED, NULL);
+    // Circuits, battery monitor, Wi-Fi, title and backup, all on the setup page
+    lv_obj_t *b = card_button(card, SETUP_TEXT, LV_PCT(100), [](lv_event_t *) { close_settings(); open_setup(); }, NULL);
+    lv_obj_set_style_margin_top(b, px(8), 0);
+    overlay_show(settings);
 }
 
-// ---------- circuit setup panel ----------
+// ---------- setup panel ----------
 // Wi-Fi is on while this is open. Two QR codes: join the Wi-Fi, then open the page.
-
-static void refresh_units(lv_timer_t *) {
-    if (!units_lbl) return;
-    static char buf[256];
-    units_summary(buf, sizeof(buf));
-    lv_label_set_text(units_lbl, buf);
-}
+// Once a phone has the page, they give way to a reminder to keep the panel open.
 
 void ui_close_setup() {
     if (!setup_panel) return;
-    if (setup_timer) { lv_timer_delete(setup_timer); setup_timer = nullptr; }
-    lv_obj_delete_async(setup_panel);
-    setup_panel = nullptr;
-    units_lbl = nullptr;
+    overlay_close(setup_panel);
+    setup_panel = setup_body = nullptr;
     on_setup_close();
 }
 
-static lv_obj_t *qr_block(lv_obj_t *parent, const char *data, const char *caption, int32_t w) {
-    lv_obj_t *col = lv_obj_create(parent);
-    lv_obj_remove_style_all(col);
-    lv_obj_set_size(col, w, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(col, px(8), 0);
+// Centred text: a clear first line, then quieter details
+static void setup_text(lv_obj_t *box, const char *first, const char *details) {
+    for (int k = 0; k < 2; k++) {
+        lv_obj_t *l = lv_label_create(box);
+        lv_label_set_text(l, k ? details : first);
+        lv_obj_set_width(l, LV_PCT(100));   // long names wrap instead of being cut off
+        lv_obj_set_style_text_font(l, k ? F->heading : F->light, 0);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        if (k) { lv_obj_add_style(l, &st_label, 0); lv_obj_set_style_text_line_space(l, px(4), 0); }
+        else   lv_obj_set_style_margin_top(l, px(8), 0);
+    }
+}
 
-    lv_obj_t *qr = lv_qrcode_create(col);
+static lv_obj_t *setup_box(lv_obj_t *parent, lv_flex_flow_t flow, int gap) {
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(box, flow);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, flow == LV_FLEX_FLOW_ROW ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_gap(box, gap, 0);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    return box;
+}
+
+static void qr_block(lv_obj_t *parent, const char *data, const char *step, const char *details) {
+    lv_obj_t *box = setup_box(parent, LV_FLEX_FLOW_COLUMN, px(4));
+    lv_obj_set_flex_grow(box, 1);
+    lv_obj_t *qr = lv_qrcode_create(box);
     lv_qrcode_set_size(qr, px(150));
     lv_qrcode_set_dark_color(qr, lv_color_black());
     lv_qrcode_set_light_color(qr, lv_color_white());
     lv_obj_set_style_border_color(qr, lv_color_white(), 0);   // quiet zone, so phones can read it
     lv_obj_set_style_border_width(qr, px(8), 0);
     lv_qrcode_update(qr, data, strlen(data));
-
-    lv_obj_t *l = lv_label_create(col);
-    lv_label_set_text(l, caption);
-    lv_obj_set_width(l, LV_PCT(100));   // long names wrap instead of being cut off
-    lv_obj_set_style_text_font(l, F->heading, 0);
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-    return col;
+    setup_text(box, step, details);
 }
+
+static void setup_show(bool codes) {
+    lv_obj_t *card = lv_obj_get_child(setup_panel, 0);
+    if (setup_body) {
+        lv_obj_add_flag(setup_body, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_delete_async(setup_body);   // not at once: this may be its own button's tap
+    }
+    if (!codes) {
+        setup_body = setup_box(card, LV_FLEX_FLOW_COLUMN, px(4));
+        setup_text(setup_body, "Keep this open until you've finished", "Closing it stops the setup page on your phone.");
+        lv_obj_t *b = card_button(setup_body, setup_home_wifi() ? "Show QR code" : "Show QR codes", LV_PCT(100), [](lv_event_t *) { setup_show(true); }, NULL);
+        lv_obj_set_style_margin_top(b, px(24), 0);
+        return;
+    }
+    setup_body = setup_box(card, LV_FLEX_FLOW_ROW, px(24));
+    static char wifi[128], text[192];
+    if (setup_home_wifi()) {
+        // Already on your Wi-Fi: one code, for the page
+        snprintf(text, sizeof(text), "%s\nYour phone must be on\n%s", setup_url() + 7, setup_home_wifi());   // without the http://
+        qr_block(setup_body, setup_url(), "Open the setup page", text);
+    } else {
+        snprintf(wifi, sizeof(wifi), "WIFI:T:WPA;S:%s;P:%s;;", setup_ssid(), setup_password());
+        snprintf(text, sizeof(text), "%s\nPassword %s", setup_ssid(), setup_password());
+        qr_block(setup_body, wifi, "1. Join the Wi-Fi", text);
+        qr_block(setup_body, setup_url(), "2. Open the setup page", setup_url() + 7);
+    }
+}
+
+void ui_setup_loaded() { if (setup_body) setup_show(false); }
 
 static void open_setup() {
     if (setup_panel) return;
+    bool ok = on_setup_open();   // first: it settles which Wi-Fi the page is on
     setup_panel = make_backdrop();
-    lv_obj_t *card = make_card(setup_panel, px(740));
-    lv_obj_set_style_pad_all(card, px(16), 0);
-    lv_obj_set_style_pad_row(card, px(8), 0);
-    card_header(card, "Set up circuits", [](lv_event_t *) { ui_close_setup(); });
-
-    if (!on_setup_open()) {
-        lv_obj_t *l = lv_label_create(card);
-        lv_label_set_text(l, "Wi-Fi didn't start. Try again, or restart the screen.");
-        lv_obj_set_style_text_font(l, F->heading, 0);
-    } else {
-        lv_obj_t *row = lv_obj_create(card);
-        lv_obj_remove_style_all(row);
-        lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-        static char wifi[128], cap1[128], cap2[192];
-        if (setup_home_wifi()) {
-            // Already on your Wi-Fi: one code, for the page
-            snprintf(cap2, sizeof(cap2), "Open the setup page\n%s\nYour phone must be on %s", setup_url(), setup_home_wifi());
-            qr_block(row, setup_url(), cap2, LV_PCT(100));
-        } else {
-        snprintf(wifi, sizeof(wifi), "WIFI:T:WPA;S:%s;P:%s;;", setup_ssid(), setup_password());
-        snprintf(cap1, sizeof(cap1), "1. Join the Wi-Fi\n%s\nPassword %s", setup_ssid(), setup_password());
-        snprintf(cap2, sizeof(cap2), "2. Open the setup page\n%s", setup_url());
-        qr_block(row, wifi, cap1, px(330));
-        qr_block(row, setup_url(), cap2, px(330));
-        }
-
-        units_lbl = lv_label_create(card);
-        lv_obj_add_style(units_lbl, &st_label, 0);
-        lv_obj_set_style_text_font(units_lbl, F->heading, 0);
-        refresh_units(nullptr);
-        setup_timer = lv_timer_create(refresh_units, 1000, NULL);
-    }
+    lv_obj_t *card = make_card(setup_panel, px(setup_home_wifi() ? 600 : 700));
+    card_header(card, SETUP_TEXT, [](lv_event_t *) { ui_close_setup(); });
+    if (ok) { setup_show(true); overlay_show(setup_panel); return; }
+    lv_obj_t *l = lv_label_create(card);
+    lv_label_set_text(l, "Wi-Fi didn't start. Try again, or restart the screen.");
+    lv_obj_set_width(l, LV_PCT(100));
+    lv_obj_set_style_text_font(l, F->light, 0);
+    overlay_show(setup_panel);
 }
 
 // ---------- the panel ----------
@@ -1013,6 +1027,7 @@ static void quiet(bool on) { lv_display_enable_invalidation(NULL, !on); }
 static void on_redraw_request(lv_event_t *e) {
     lv_area_t *a = (lv_area_t *)lv_event_get_param(e);
     if (drawing) return;   // not a request: LVGL asks the same question to size the slices it draws
+    overlay_changed(a);
     if (!swiping() || strip_mine || a->y2 < BAR_H) return;
     if (missed) lv_area_join(&missed_area, &missed_area, a);
     else        missed_area = *a;

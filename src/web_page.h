@@ -54,6 +54,7 @@ button.bad{background:none;color:var(--bad)}
 </style></head><body><div id=waves></div><main id=app><p class=quiet>Loading…</p></main>
 <div id=msg role=status></div>
 <script>
+const AT=location.pathname.replace(/\/$/,'');   // the page's private address: requests go to the same place
 // The same faint waves as the screen, as a picture that fills the window
 {let p='';for(let k=-1;k<47;k++){const n=k*1.5;let d='M';for(let x=0;x<=800;x+=10)d+=`${x} ${(n*13-60+34*Math.sin(x/118+n*.055)+20*Math.sin(x/61-n*.09)+x*.06).toFixed(1)} `;p+=`<path d="${d}"/>`}
 document.getElementById('waves').innerHTML=`<svg width="100%" height="100%" viewBox="0 0 800 850" preserveAspectRatio="xMidYMid slice" fill=none stroke=#7fb5ad stroke-width=1.3>${p}</svg>`}
@@ -72,7 +73,7 @@ const where=kk=>{const[u,c]=split(kk);return`Unit ${u}, channel ${c}`};
 function msg(t,bad){clearTimeout(msgTimer);$('msg').textContent=t||'';$('msg').className=bad?'err':'';if(t&&!bad)msgTimer=setTimeout(()=>msg(''),2500)}
 async function post(url,o){
   let r;
-  try{r=await fetch(url,{method:'POST',body:JSON.stringify(o||{})})}
+  try{r=await fetch(AT+url,{method:'POST',body:JSON.stringify(o||{})})}
   catch(e){throw Error("Couldn't reach the screen. Is this phone still on its Wi-Fi?")}
   if(!r.ok){let e='Something went wrong';try{e=(await r.json()).error}catch(x){}throw Error(e)}
 }
@@ -279,7 +280,7 @@ function live(){
     else ids.forEach(id=>{const u=unitInfo(id);
       if(!heard(u))w.push(`Unit ${id} isn't being heard. Check its power and NMEA 2000 cable.`);
       else if(u.duplicate)w.push(`Two units have ID ${id}. Give one of them a different ID.`)});
-    if(info.clockbatt)w.push("The screen's clock battery is flat or missing. If you've just fitted a new one, this goes the next time the screen is powered up.");
+    if(info.clockbatt)w.push("The screen's clock battery is flat or missing. If you have just replaced the battery, restart the screen to get rid of this message.");
     $('warn').innerHTML=w.map(t=>`<p class=warn>${t}</p>`).join('');
   }
   const b=info.bmv||{},f=info.wifi||{};
@@ -293,7 +294,7 @@ function live(){
   if(draft)senseRow();
 }
 async function poll(){
-  try{const s=await(await fetch('/api/state')).json();units=s.units;info=s;
+  try{const s=await(await fetch(AT+'/api/state')).json();units=s.units;info=s;
     if(!cfg){cfg=s.config;show(hash())}else live();
     if(poll.lost){poll.lost=false;msg('')}}
   catch(e){poll.lost=true;msg("Lost contact with the screen. Is this phone still on its Wi-Fi?",true)}
@@ -302,7 +303,7 @@ async function scan(){
   if(scanOn)return;scanOn=true;const p=$('wpick');p.innerHTML='<option value="">Looking for networks…</option>';let nets=[];
   try{await post('/api/scan');
     for(let i=0;i<12&&scanOn;i++){await new Promise(r=>setTimeout(r,1000));
-      try{const s=await(await fetch('/api/scan')).json();if(s.state!='scanning'){nets=s.nets;break}}catch(e){}}   // the setup network can drop out for a moment
+      try{const s=await(await fetch(AT+'/api/scan')).json();if(s.state!='scanning'){nets=s.nets;break}}catch(e){}}   // the setup network can drop out for a moment
   }catch(e){msg(e.message,true)}
   if(!scanOn||!$('wpick'))return;scanOn=false;
   p.innerHTML=(nets.length?'<option value="">Choose a network</option>':'<option value="">No networks found</option>')
@@ -311,7 +312,7 @@ async function scan(){
 
 // ---- taps and typing ----
 let alive=0;
-function use(){if(Date.now()-alive>60000){alive=Date.now();fetch('/api/alive',{method:'POST'}).catch(()=>{})}}   // so setup doesn't close while in use
+function use(){if(Date.now()-alive>60000){alive=Date.now();fetch(AT+'/api/alive',{method:'POST'}).catch(()=>{})}}   // so setup doesn't close while in use
 addEventListener('input',use);addEventListener('click',use);
 
 const act=async(f,ok)=>{try{await f();if(ok)msg(ok);await poll()}catch(e){msg(e.message,true)}};
@@ -387,7 +388,7 @@ document.addEventListener('click',async e=>{
   else if('upload'in d)$('file').click();
 });
 addEventListener('beforeunload',e=>{if(!cfg)return;readForm();if(changed()||orderTimer){e.preventDefault();e.returnValue=''}});
-fetch('/api/time',{method:'POST',body:JSON.stringify({t:Math.floor(Date.now()/1000)})}).catch(()=>{});
+fetch(AT+'/api/time',{method:'POST',body:JSON.stringify({t:Math.floor(Date.now()/1000)})}).catch(()=>{});
 poll();setInterval(poll,2000);
 </script></body></html>
 )HTML";

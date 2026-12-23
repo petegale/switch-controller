@@ -50,18 +50,19 @@ The mark also clears by itself when the circuit next comes on properly. If the c
 ## Settings
 A new alert shows in words in the header for 10 seconds, then as a triangle. Tap it for the list. Red alerts need you now: a lost layout, units with no signal or the same ID, and battery alarms. Orange ones leave everything working: no time or position for a sunrise switch-off, a flat clock battery and test data showing. The number beside the triangle counts the alerts you haven't dismissed. **Dismiss all** leaves just the triangle, in the same colour as the rest of the header. Each alert goes when its problem is fixed, and comes back if it happens again or the screen restarts.
 
-The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings: brightness, night mode and **Set up circuits**.
+The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings: brightness, night mode and **Set up from phone**.
 Brightness and night mode are saved across restarts.
 Neither board can dim its backlight, so brightness is a dark overlay drawn over the screen.
 The backlight turns off after 10 minutes without a touch (`SCREEN_SLEEP_MS` in `src/main.cpp`). The next touch only wakes the screen, so nothing is switched by accident.
 
 ## Setting up circuits
 Everything about the circuits is set from a phone, with no laptop or reflashing:
-1. Tap the gear, then **Set up circuits**. The screen turns its Wi-Fi on and shows two QR codes.
+1. Tap the gear, then **Set up from phone**. The screen turns its Wi-Fi on and shows two QR codes.
 2. Scan the first to join the screen's Wi-Fi network ("Switch panel" and 4 characters). The password is shown under it.
-3. Scan the second to open the setup page, http://192.168.4.1.
-4. Make the changes. They're saved when you leave each page.
-5. Tap the **X** on the screen. Wi-Fi turns off again. It also turns itself off after 15 minutes without the page being used.
+3. Scan the second to open the setup page. Its address is shown under it, and ends in 8 random characters that only this screen knows. They keep others on the same Wi-Fi out without a login, and never change, so you can bookmark the page.
+4. Once the page has loaded, the screen says to keep its panel open instead of showing the codes. **Show QR codes** brings them back, for another phone.
+5. Make the changes. They're saved when you leave each page.
+6. When you've finished, tap the **X** on the screen. Wi-Fi turns off again. It also turns itself off after 15 minutes without the page being used.
 
 The setup page lists the circuits as the screen shows them: lights, then everything else, with arrows to change the order. Tap a circuit to change it:
 - **Name** and whether it's a light. Lights get a lightbulb and are kept together.
@@ -104,6 +105,7 @@ The fonts only have plain letters, numbers and punctuation (and the lightbulb), 
 - `src/ui.cpp`: the switch screen, automatic layout, settings and the setup panel
 - `src/panel_config.cpp`: the saved layout (JSON in flash) and its checks
 - `src/circuits.h`: the default layout
+- `src/overlay.cpp`: opens and closes the pop-up panels quickly, without drawing the page behind them again
 - `src/web.cpp` and `src/web_page.h`: the Wi-Fi access point and the setup page
 - `src/unit_msg.h`: the settings message shared with the switch units (PGN 61184)
 - `src/panel_font_*.c`: Montserrat Medium, and SemiBold (`bold`) for switch names and tags

@@ -278,6 +278,13 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     lv_display_flush_ready(disp);
 }
 
+uint16_t *board_frame() {
+    static void *fb = nullptr;
+    if (lv_display_get_rotation(NULL) != LV_DISPLAY_ROTATION_0) return nullptr;
+    if (!fb && esp_lcd_rgb_panel_get_frame_buffer(panel, 1, &fb) != ESP_OK) fb = nullptr;
+    return (uint16_t *)fb;
+}
+
 static uint32_t tick_cb() { return millis(); }
 
 // ---------- Drawing speed (telnet "swipetest" and "pagetest") ----------

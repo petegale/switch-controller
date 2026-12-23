@@ -26,6 +26,7 @@ extern const float HIST_SCALE[HIST_METRICS];
 
 void hist_begin();                                // load the saved history
 void hist_set_time(uint32_t epoch, const char *from);   // UTC seconds; from: "NMEA 2000" etc., for the log
+void hist_bus_time(uint32_t epoch);                     // the same from the instruments: a big change must last a minute
 uint32_t hist_now();                              // UTC seconds now, or 0 if not known
 void hist_sample(int metric, float value);        // a current reading; call every few seconds
 void hist_loop();                                 // hour and day rollover, saving
