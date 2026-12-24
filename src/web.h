@@ -18,7 +18,9 @@ bool web_on_home();                  // the page is on your own Wi-Fi, not the s
 
 // ---- Defined in main.cpp, used by the page ----
 void panel_state_json(String &out);   // layout and switch units, as JSON
-bool panel_apply_config(const String &json, char *err, size_t errlen);
+// rev: the layout's number (from panel_state_json) that this one was made from. If it has
+// changed since, nothing is saved and old is set.
+bool panel_apply_config(const String &json, uint32_t rev, bool &old, char *err, size_t errlen);
 bool panel_test_channel(int unit, int ch, char *err, size_t errlen);   // on for 3 seconds
 bool panel_set_sensing(int unit, int mask, char *err, size_t errlen);
 bool panel_set_bmv_key(const char *key, char *err, size_t errlen);   // "" turns it off

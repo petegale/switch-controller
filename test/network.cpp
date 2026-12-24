@@ -1,0 +1,1034 @@
+// The pretend network: up to 4 switch units (devices 0 to 3) and 2 touchscreens (4 and 5), each
+// running its own copy of the real firmware, with a clock that runs faster than real time.
+//   D[d]            a device: its relays, fuses, what's fed from elsewhere, saved settings
+//   run(ms)         let time pass            power(d, on)   a unit's 12 V
+//   tap(4, i, on)   touch switch i           st(4, i)       what it shows
+//   live(d, c)      is output c live         loss, drop     messages that get lost
+//   ck(ok, name)    a check
+// Usage: host <folder with su.dylib and sc.dylib> <test> [anything: print the devices' logs]
+#include "inc/host.h"
+#include <dlfcn.h>
+#include <unistd.h>
+#include <deque>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+using namespace std;
+struct Fr {
+    unsigned long id;
+    unsigned char len, b[8];
+};
+static vector<Fr> acks;
+static uint32_t firstStatus = 0;
+struct Dev {
+    void *h = 0;
+    bool on = false;
+    uint32_t next = 0, stall = 0;
+    deque<Fr> rx;
+    Store store;
+    long room = 1000000;
+    bool fsFail = false, i2c = true;
+    uint8_t tca[4] = {0, 0xFF, 0, 0xFF};
+    bool fuse[8], feed[8];
+    uint8_t want = 0;
+    uint32_t since[8] = {};
+    bool closed[8] = {};
+    void (*loop)();
+    map<int, int> ui;
+    string alert;
+    int wakes = 0;
+};
+static Dev D[6];
+static uint32_t T = 1000;
+static double loss = 0;
+static uint32_t epoch0 = 0;
+static bool verbose = false;
+static int copyN = 0;
+static string V;
+static function<bool(int, const Fr &)> drop;
+struct Ev {
+    uint32_t t;
+    int dev;
+    string s;
+};
+static vector<Ev> cmds;
+static int errs = 0, logsFault = 0;
+static vector<string> logs;
+EXP uint32_t host_millis() { return T; }
+EXP void host_delay(int d, uint32_t m) { D[d].next = max(D[d].next, T + m); }
+static unsigned long pgnOf(unsigned long id) {
+    unsigned long p = (id >> 8) & 0x3FFFF;
+    if (((id >> 16) & 0xFF) < 240) p &= ~0xFFul;
+    return p;
+}
+EXP void host_send(int d, unsigned long id, unsigned char l, const unsigned char *b) {
+    Fr f{id, l, {}};
+    memcpy(f.b, b, l);
+    unsigned long p = pgnOf(id);
+    if (p == 127502) cmds.push_back({T, d, ""});
+    if (p == 126208 && d < 4) acks.push_back(f);
+    if (p == 127501 && d == 0 && !firstStatus) firstStatus = T;
+    if (p == 127501)
+        for (int i = 0; i < 8; i++)
+            if (((b[1 + i / 4] >> (2 * (i % 4))) & 3) == 2) errs++;
+    for (int k = 0; k < 6; k++)
+        if (k != d && D[k].on) {
+            if ((p == 127501 || p == 127502 || p == 61184) && (drand48() < loss || (drop && drop(k, f)))) continue;
+            D[k].rx.push_back(f);
+            if (D[k].rx.size() > 64) D[k].rx.pop_back();
+        }
+}
+EXP bool host_recv(int d, unsigned long *i, unsigned char *l, unsigned char *b) {
+    auto &q = D[d].rx;
+    if (q.empty()) return false;
+    Fr f = q.front();
+    q.pop_front();
+    *i = f.id;
+    *l = f.len;
+    memcpy(b, f.b, 8);
+    return true;
+}
+EXP void host_log(int d, const char *s) {
+    string x = "[" + to_string(T) + " dev" + to_string(d) + "] " + s;
+    logs.push_back(x);
+    if (verbose) {
+        printf("   %s%s", x.c_str(), x.back() == '\n' ? "" : "\n");
+    }
+}
+EXP void *host_store(int d) { return &D[d].store; }
+EXP bool host_fs_fail(int d) { return D[d].fsFail; }
+EXP long host_fs_room(int d) { return D[d].room; }
+static int skipI2c = 0;
+EXP bool host_i2c_ok(int d) {
+    if (d == 0 && skipI2c > 0) {
+        skipI2c--;
+        return false;
+    }
+    return D[d].i2c;
+}
+EXP uint8_t *host_tca(int d) { return D[d].tca; }
+static bool live(int d, int c) { return (D[d].closed[c] && D[d].fuse[c]) || D[d].feed[c]; }
+EXP bool host_live(int d, int c) { return live(d, c); }
+EXP void host_ui(int d, int i, int s) { D[d].ui[i] = s; }
+EXP void host_alert(int d, const char *t) { D[d].alert = t; }
+EXP uint32_t host_epoch() { return epoch0 ? epoch0 + T / 1000 : 0; }
+static string words;
+static int bmvA = -1;
+EXP void host_words(int d, const char *t) {
+    if (d == 4) words = t;
+}
+EXP int host_bmv(int) { return bmvA; }
+static int rtcStop = 0, rstWhy = 1;
+EXP int host_rtc(int) { return rtcStop; }
+EXP int host_reset(int) { return rstWhy; }
+EXP void host_wake(int d) { D[d].wakes++; }
+static void start(int d, bool su) {
+    Dev &v = D[d];
+    string src = V + (su ? "/su.dylib" : "/sc.dylib"),
+           dst = V + "/run" + to_string(getpid()) + "_" + to_string(copyN++) + ".dylib";
+    system(("cp " + src + " " + dst).c_str());
+    v.h = dlopen(dst.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!v.h) {
+        puts(dlerror());
+        exit(100);
+    }
+    unlink(dst.c_str());
+    *(int *)dlsym(v.h, "DEV") = d;
+    v.loop = (void (*)())dlsym(v.h, "dev_loop");
+    v.rx.clear();
+    v.next = 0;
+    v.on = true;
+    ((void (*)())dlsym(v.h, "dev_setup"))();
+}
+template <class F> F sy(int d, const char *n) { return (F)dlsym(D[d].h, n); }
+static void run(uint32_t ms) {
+    for (uint32_t e = T + ms; (int32_t)(e - T) > 0; T++) {
+        for (int d = 0; d < 6; d++) {
+            Dev &v = D[d];
+            if (d < 4) {
+                uint8_t w = v.tca[3] == 0 ? v.tca[1] : 0;
+                for (int c = 0; c < 8; c++) {
+                    bool b = w >> c & 1;
+                    if (b == v.closed[c])
+                        v.since[c] = T;
+                    else if (T - v.since[c] >= 8)
+                        v.closed[c] = b;
+                }
+            }
+            if (v.on && T >= v.next) {
+                v.next = T + 1;
+                v.loop();
+                if (d >= 4) {
+                    uint32_t s = drand48() < 0.1 ? rand() % 120 : rand() % 4;
+                    v.next += s;
+                }
+            }
+        }
+    }
+}
+static void power(int d, bool on) {
+    Dev &v = D[d];
+    if (!on) {
+        v.on = false;
+        v.tca[1] = 0xFF;
+        v.tca[3] = 0xFF;
+        for (auto &c : v.closed) c = false;
+    } else
+        start(d, true);
+}
+static void tap(int d, int i, bool on) { sy<void (*)(int, bool)>(d, "sc_tap")(i, on); }
+static int st(int d, int i) { return sy<int (*)(int)>(d, "sc_state")(i); }
+static bool apply(int d, const char *j) { return sy<bool (*)(const char *)>(d, "sc_apply")(j); }
+static const char *SN[] = {"OFF", "ON", "FAULT", "OFF_FAULT", "NOSIGNAL", "DUPLICATE", "BYPASS", "NOCHANNEL"};
+static int pass = 0, failn = 0;
+static void ck(bool ok, const char *n, string x = "") {
+    printf("%s  %s%s%s\n", ok ? "PASS" : "FAIL", n, x.empty() ? "" : ": ", x.c_str());
+    ok ? pass++ : failn++;
+}
+static string L(const char *names, const char *extra1 = "") {
+    string s = "{\"title\":\"K\",\"circuits\":[";
+    const char *nm[] = {"A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"};
+    for (int i = 0; i < 8; i++) {
+        s += string(i ? "," : "") + "{\"name\":\"" + names + nm[i] + "\",\"unit\":" + to_string(i < 4 ? 1 : 2) +
+             ",\"ch\":" + to_string(i % 4 + 1);
+        if (i == 0) s += extra1;
+        s += "}";
+    }
+    return s + "]}";
+}
+static int hasLog(const char *k) {
+    int n = 0;
+    for (auto &l : logs) n += l.find(k) != string::npos;
+    return n;
+}
+int main(int a, char **v) {
+    V = v[1];
+    srand(3);
+    srand48(3);
+    string t = v[2];
+    if (a > 3) verbose = true;
+    for (int d = 0; d < 4; d++)
+        for (int c = 0; c < 8; c++) D[d].fuse[c] = true, D[d].feed[c] = false;
+    auto up = [&] {
+        start(0, true);
+        start(1, true);
+        start(4, false);
+        run(12000);
+    };
+    if (t == "basic") {
+        up();
+        ck(apply(4, L("").c_str()), "layout saved");
+        run(2500);
+        errs = 0;
+        logs.clear();
+        int wrong = 0;
+        for (int k = 0; k < 1500; k++) {
+            int i = rand() % 8;
+            bool on = rand() % 2;
+            tap(4, i, on);
+            run(200 + rand() % 300);
+            if (st(4, i) != on || live(i < 4 ? 0 : 1, i % 4) != on) wrong++;
+        }
+        ck(!wrong, "1500 taps all switch and show right", "wrong " + to_string(wrong));
+        ck(!errs, "no false faults sent", "Error statuses " + to_string(errs));
+        tap(4, 0, true);
+        tap(4, 5, true);
+        run(1000);
+        errs = 0;
+        int w0 = D[4].wakes;
+        for (int k = 0; k < 200; k++) {
+            D[0].fuse[0] = false;
+            run(60 + rand() % 300);
+            D[0].fuse[0] = true;
+            run(500 + rand() % 50);
+        }
+        ck(!errs, "200 supply dips of 60-360 ms: no false faults", to_string(errs));
+        uint32_t t0 = T;
+        D[0].fuse[0] = false;
+        while (st(4, 0) != 2 && T - t0 < 5000) run(1);
+        ck(T - t0 > 450 && T - t0 < 900, "blown fuse shown", to_string(T - t0) + " ms");
+        run(300);
+        char b[300];
+        sy<void (*)(int, char *, int)>(4, "sc_detail")(0, b, 300);
+        ck(strstr(b, "Lost power"), "reason", b);
+        sy<void (*)(int)>(4, "sc_reset")(0);
+        run(3000);
+        ck(st(4, 0) == 0, "fault reset switches it off and clears", SN[st(4, 0)]);
+        D[0].fuse[0] = true;
+        D[0].tca[1] = D[0].tca[1];
+        power(1, false);
+        run(12000);
+        ck(st(4, 5) == 4, "unit off: no signal", SN[st(4, 5)]);
+        power(1, true);
+        run(4000);
+        ck(st(4, 5) == 1 && live(1, 1), "unit back: circuit restored on");
+        D[1].on = false;
+        run(300);
+        start(1, true);
+        run(2500);
+        ck(st(4, 5) == 1 && live(1, 1), "processor restart: relay kept on");
+    }
+    if (t == "loss") {
+        up();
+        apply(4, L("").c_str());
+        run(2500);
+        loss = 0.2;
+        int miss = 0, late = 0, disagree = 0;
+        for (int k = 0; k < 1500; k++) {
+            int i = rand() % 8;
+            int u = i < 4 ? 0 : 1;
+            bool on = !live(u, i % 4);
+            cmds.clear();
+            uint32_t t0 = T;
+            tap(4, i, on);
+            run(1600);
+            if (live(u, i % 4) != on) miss++;
+            size_t n = 0;
+            for (auto &c : cmds)
+                if (c.t - t0 > 1500) late++;
+            run(2500 + rand() % 7);
+        }
+        char x[99];
+        snprintf(x, 99, "%d of 1500 taps lost", miss);
+        ck(miss < 30, "taps with 1 in 5 messages lost", x);
+        ck(!late, "no command sent after the button would go back", to_string(late));
+        loss = 0;
+        run(4500);
+        for (int i = 0; i < 8; i++) disagree += st(4, i) != live(i < 4 ? 0 : 1, i % 4);
+        ck(!disagree, "screen agrees with relays afterwards");
+        tap(4, 0, true);
+        run(100);
+        tap(4, 0, false);
+        run(100);
+        tap(4, 0, true);
+        run(60);
+        tap(4, 0, false);
+        run(3000);
+        ck(!live(0, 0) && st(4, 0) == 0, "quick on/off/on/off ends off");
+        D[0].feed[2] = true;
+        run(1500);
+        cmds.clear();
+        tap(4, 2, false);
+        run(5000);
+        ck(cmds.size() <= 3 && st(4, 2) == 6, "bypassed circuit: tries stop", to_string(cmds.size()));
+    }
+    if (t == "timer") {
+        up();
+        apply(4, L("", ",\"timer\":1").c_str());
+        run(2500);
+        int early = 0;
+        for (int k = 0; k < 6000; k++) {
+            tap(4, 0, true);
+            run(100 + rand() % 30);
+            if (!live(0, 0)) early++;
+            tap(4, 0, false);
+            run(100 + rand() % 30);
+        }
+        char x[99];
+        snprintf(x, 99, "%d of 6000 switch-ons went straight off", early);
+        ck(!early, "auto-off timer never fires early", x);
+        tap(4, 0, true);
+        uint32_t t0 = T;
+        run(300);
+        while (live(0, 0) && T - t0 < 90000) run(1);
+        ck(T - t0 > 59900 && T - t0 < 62000, "1 minute timer", to_string(T - t0) + " ms");
+    }
+    if (t == "board") {
+        up();
+        string j = "{\"title\":\"K\",\"circuits\":[{\"name\":\"A\",\"unit\":1,\"ch\":1,\"off\":[\"2.1\"]},{\"name\":\"C\","
+                   "\"unit\":1,\"ch\":2},{\"name\":\"B\",\"unit\":2,\"ch\":1}]}";
+        apply(4, j.c_str());
+        run(2500);
+        tap(4, 2, true);
+        tap(4, 1, true);
+        run(3000);
+        power(0, false);
+        D[0].i2c = false;
+        run(3000);
+        power(0, true);
+        run(6000);
+        ck(live(1, 0), "relay board dead on unit 1: unit 2's circuit stays on");
+        ck(st(4, 0) == 2, "unit 1 shown as fault", SN[st(4, 0)]);
+        char b[300];
+        sy<void (*)(int, char *, int)>(4, "sc_detail")(0, b, 300);
+        ck(strstr(b, "Relay board"), "reason", b);
+        static char js[9000];
+        sy<void (*)(char *, int)>(4, "sc_json")(js, 9000);
+        ck(strstr(js, "\"fault\",\"fault\",\"fault\""), "setup page still lists its channels");
+        D[0].i2c = true;
+        run(5000);
+        ck(live(0, 1) && st(4, 1) == 1 && live(1, 0), "relay board back: relays restored, no rules run",
+           string(SN[st(4, 0)]) + " " + SN[st(4, 1)]);
+        tap(4, 0, true);
+        run(3000);
+        ck(live(0, 0) && !live(1, 0) && st(4, 0) == 1, "the rule still works when it really comes on");
+        loss = 0.3;
+        int bad = 0, skip = 0, n = 0;
+        for (int k = 0; k < 600; k++) {
+            tap(4, 0, false);
+            tap(4, 2, true);
+            run(3000);
+            if (!live(1, 0) || live(0, 0) || st(4, 0) != 0 || st(4, 2) != 1) {
+                skip++;
+                continue;
+            }
+            tap(4, 0, true);
+            run(18000);
+            if (!live(0, 0)) continue;
+            n++;
+            if (live(0, 0) && live(1, 0)) bad++;
+        }
+        ck(bad * 50 <= n, "rule with 3 in 10 messages lost", to_string(bad) + " of " + to_string(n) + " missed");
+    }
+    if (t == "clock") {
+        auto &A = D[4].alert;
+        auto js = [&] {
+            static char b[9000];
+            sy<void (*)(char *, int)>(4, "sc_json")(b, 9000);
+            return string(b);
+        };
+        auto bad = [&] { return js().find("\"clockbatt\":true") != string::npos; };
+        auto re = [&](int stop, int why) {
+            rtcStop = stop;
+            rstWhy = why;
+            D[4].on = false;
+            start(4, false);
+            run(500);
+        };
+        epoch0 = 0;
+        up();
+        run(20000);
+        ck(A == "", "no circuit uses sunrise: no warning", A);
+        apply(4, L("", ",\"suntimer\":true").c_str());
+        run(1500);
+        ck(A.find("Time not set") != string::npos, "no time: warned", A);
+        sy<void (*)(int, bool)>(4, "sc_sun")(0, false);
+        run(1500);
+        ck(A == "", "box unticked: no warning", A);
+        sy<void (*)(int, bool)>(4, "sc_sun")(0, true);
+        run(1500);
+        ck(A[0] == '?', "ticked again: warned, in orange", A);
+        epoch0 = 1797897600u;
+        run(1500);
+        ck(A.find("No position") != string::npos, "time but no position: warned", A);
+        sy<void (*)(double, double)>(4, "sc_pos")(50.8, -1.3);
+        run(1500);
+        ck(A == "", "both known: clears", A);
+        power(0, false);
+        run(15000);
+        epoch0 = 0;
+        run(1500);
+        ck(A.find("No signal") != string::npos, "a lost unit comes first", A);
+        power(0, true);
+        run(4000);
+        epoch0 = 1797897600u;
+        ck(!bad(), "battery fine: no note");
+        re(1, 1);
+        ck(bad(), "clock stopped at power-up: note");
+        re(0, 3);
+        ck(bad(), "restart without a power cut: note stays");
+        re(-1, 1);
+        ck(bad(), "chip not answering: unchanged");
+        re(0, 1);
+        ck(!bad(), "power-up with a good battery: clears");
+        re(-1, 1);
+        ck(!bad(), "chip not answering: still clear");
+        re(1, 9);
+        ck(bad(), "supply dip with no battery: note");
+    }
+    if (t == "alerts") {
+        auto &A = D[4].alert;
+        auto dis = [&] { sy<void (*)()>(4, "sc_dismiss")(); };
+        auto has = [&](const char *x) { return A.find(x) != string::npos; };
+        up();
+        run(20000);
+        ck(A == "" && words == "", "all well: nothing", A);
+        int LV = sy<int (*)()>(4, "sc_lowv")(), LS = sy<int (*)()>(4, "sc_lowsoc")();
+        bmvA = 0;
+        run(1000);
+        int w0 = D[4].wakes;
+        bmvA = LV;
+        run(700);
+        ck(A == "!Battery: low voltage" && words == "Battery: low voltage", "battery alarm: listed, in words", A + " / " + words);
+        ck(D[4].wakes > w0, "and wakes the screen");
+        run(8000);
+        ck(words != "", "words still there after 8.7 s");
+        run(2500);
+        ck(words == "" && has("!Battery"), "gone after 11 s, still listed");
+        w0 = D[4].wakes;
+        dis();
+        run(1500);
+        ck(A == "~Battery: low voltage" && words == "", "dismissed: grey, still listed", A);
+        run(60000);
+        ck(A == "~Battery: low voltage" && words == "", "stays dismissed", A);
+        bmvA = -1;
+        run(20000);
+        ck(A == "", "Bluetooth lost: not listed", A);
+        bmvA = LV;
+        run(1500);
+        ck(A == "~Battery: low voltage" && words == "" && D[4].wakes == w0, "Bluetooth back: still dismissed, no wake", A);
+        bmvA = LV | LS;
+        run(1500);
+        ck(A[0] == '!' && has("low state of charge") && words != "", "a second battery alarm: red again", A);
+        dis();
+        bmvA = 0;
+        run(1500);
+        ck(A == "", "cleared: goes by itself", A);
+        bmvA = LV;
+        run(1500);
+        ck(A == "!Battery: low voltage" && words != "", "happens again: red again", A);
+        bmvA = 0;
+        run(700);
+        ck(words == "", "put right within 10 s: words go too");
+        power(1, false);
+        run(15000);
+        ck(A == "!No signal from unit 2", "unit 2 lost", A);
+        dis();
+        run(1000);
+        power(0, false);
+        run(15000);
+        ck(has("No switch units present") && A[0] == '!', "unit 1 lost as well: red again", A);
+        bmvA = LV;
+        run(1000);
+        ck(A == "!No switch units present;!Battery: low voltage", "two at once, in order", A);
+        dis();
+        run(500);
+        ck(A == "~No switch units present;~Battery: low voltage", "dismiss all does both", A);
+        power(0, true);
+        run(5000);
+        ck(A.find("~No signal from unit 2") == 0, "unit 1 back: unit 2 stays dismissed", A);
+        power(0, false);
+        run(15000);
+        ck(A[0] == '!', "unit 1 lost again: red", A);
+        dis();
+        bmvA = -1;
+        run(500);
+        power(0, true);
+        power(1, true);
+        run(5000);
+        bmvA = LV | LS;
+        run(600);
+        bmvA = -1;
+        run(600);
+        dis();
+        bmvA = LV | LS;
+        run(700);
+        ck(A[0] == '!', "alarm not on the list can't be dismissed", A);
+        D[4].on = false;
+        start(4, false);
+        for (int q = 0; q < 8; q++) {
+            run(250);
+        }
+        ck(A[0] == '!' && words != "", "after a restart: red again, in words", A + " / " + words);
+        auto cmd = [&](const char *c) { sy<void (*)(const char *)>(4, "sc_cmd")(c); };
+        bmvA = 0;
+        run(1000);
+        cmd("test on");
+        run(1000);
+        ck(A == "?Test data showing" && words == "Test data showing", "test data on: listed, in words", A);
+        dis();
+        run(500);
+        ck(A == "~Test data showing", "dismissed: still listed", A);
+        D[4].on = false;
+        start(4, false);
+        run(1500);
+        ck(A == "?Test data showing" && words != "", "still on after a restart: red again", A);
+        bmvA = LV;
+        run(1000);
+        ck(A == "!Battery: low voltage;?Test data showing", "red first, then orange", A);
+        bmvA = 0;
+        cmd("test off");
+        run(1000);
+        ck(A == "" && words == "", "test data off: goes", A);
+    }
+    if (t == "units") {
+        auto &A = D[4].alert;
+        start(4, false);
+        run(8000);
+        ck(st(4, 0) == 0 && A == "", "first 8 s: no alarm yet", A);
+        run(4000);
+        bool all = true;
+        for (int i = 0; i < sy<int (*)()>(4, "sc_n")(); i++) all &= st(4, i) == 4;
+        ck(all && A == "!No switch units present" && words == "No switch units present",
+           "none heard: one alert, every button marked", A);
+        start(1, true);
+        run(3000);
+        ck(A.find("No signal from unit 1") != string::npos && A.find("present") == string::npos,
+           "unit 2 arrives: names the missing one", A);
+        start(0, true);
+        run(3000);
+        ck(A == "", "both here: clear", A);
+        ck(st(4, 0) == 0, "buttons back to off");
+        apply(4, "{\"title\":\"K\",\"circuits\":[{\"name\":\"A\",\"unit\":1,\"ch\":1},{\"name\":\"B\",\"unit\":1,\"ch\":20},{"
+                 "\"name\":\"C\",\"unit\":7,\"ch\":1}]}");
+        run(3000);
+        ck(st(4, 1) == 7, "channel the unit hasn't got: its own mark", to_string(st(4, 1)));
+        char b[300];
+        sy<void (*)(int, char *, int)>(4, "sc_detail")(1, b, 300);
+        ck(strstr(b, "no channel 20"), "its card says so", b);
+        ck(st(4, 2) == 4 && A == "!No signal from unit 7", "a wrong unit number: named, not 'none present'", A);
+    }
+    if (t == "sun") {
+        epoch0 = 1797897600u + 3 * 3600;
+        up();
+        apply(4, L("", ",\"suntimer\":true").c_str());
+        auto pos = sy<void (*)(double, double)>(4, "sc_pos");
+        auto lat = sy<float (*)()>(4, "sc_lat");
+        pos(0, 0);
+        ck(lat() != 0, "0,0 ignored with no position yet", to_string(lat()));
+        pos(50.8, -1.3);
+        pos(0, 0);
+        ck(lat() > 50, "0,0 ignored after a real one", to_string(lat()));
+        tap(4, 0, true);
+        run(3000);
+        epoch0 = 1797897600u + 7 * 3600 - T / 1000;
+        run(5000);
+        ck(live(0, 0), "07:00, still dark: light on");
+        power(0, false);
+        D[0].i2c = false;
+        run(1000);
+        power(0, true);
+        run(3000);
+        epoch0 = 1797897600u + 8 * 3600 + 50 * 60 - T / 1000;
+        run(6000);
+        D[0].i2c = true;
+        run(9000);
+        ck(!live(0, 0), "relay board failed over sunrise: light goes off once it's back");
+        D[4].on = false;
+        float z = 0;
+        memcpy(&D[4].store["p:panel:lat"][0], &z, 4);
+        memcpy(&D[4].store["p:panel:lon"][0], &z, 4);
+        start(4, false);
+        run(500);
+        ck(sy<float (*)()>(4, "sc_lat")() != 0, "0,0 saved by older firmware is dropped");
+    }
+    if (t == "layout") {
+        start(0, true);
+        start(1, true);
+        start(4, false);
+        auto nm = [&](int i) { return string(sy<const char *(*)(int)>(4, "sc_name")(i)); };
+        ck(nm(0) == "Nav" && D[4].alert == "", "new screen: default names, no warning", nm(0));
+        run(12000);
+        string one = L("Old");
+        apply(4, one.c_str());
+        run(1500);
+        string two = "{\"title\":\"K\",\"circuits\":[{\"name\":\"New\",\"unit\":2,\"ch\":4}]}";
+        D[4].fsFail = true;
+        ck(!apply(4, two.c_str()), "save failure is reported");
+        ck(nm(0) == "OldA1", "buttons and circuits still match", nm(0));
+        tap(4, 0, true);
+        run(1000);
+        ck(live(0, 0) && !live(1, 3), "the button switches what it says");
+        D[4].fsFail = false;
+        D[4].room = 40;
+        ck(!apply(4, two.c_str()) && nm(0) == "OldA1", "memory full halfway: reported, old layout kept", nm(0));
+        D[4].room = 1000000;
+        D[4].on = false;
+        start(4, false);
+        run(500);
+        ck(nm(0) == "OldA1" && D[4].alert.find("Layout") == string::npos, "and the saved one is whole", nm(0));
+        auto rev = sy<uint32_t (*)()>(4, "sc_rev");
+        auto save = [&](const string &j, uint32_t r) {
+            return sy<int (*)(const char *, uint32_t)>(4, "sc_apply_rev")(j.c_str(), r);
+        };
+        uint32_t r0 = rev();
+        ck(save(L("Phone1"), r0) == 1 && rev() != r0, "first phone saves");
+        ck(save(L("Phone2"), r0) == 2 && nm(0) == "Phone1A1", "second phone, out of date: refused", nm(0));
+        ck(save(L("Phone2"), rev()) == 1 && nm(0) == "Phone2A1", "after reading the new one: saves", nm(0));
+        apply(4, one.c_str());
+        ck(rev() == r0, "same layout, same number");
+        int odd = 0;
+        for (const char *r : {"2.1x", "2.1<b>", " 2.1", "2.1.1", "-2.1", "2", "999.1", "2.0", "2.29", ""}) {
+            string j = "{\"circuits\":[{\"name\":\"A\",\"unit\":1,\"ch\":1,\"off\":[\"" + string(r) +
+                       "\"]},{\"name\":\"B\",\"unit\":2,\"ch\":1}]}";
+            if (apply(4, j.c_str())) {
+                static char b[9000];
+                sy<void (*)(char *, int)>(4, "sc_json")(b, 9000);
+                const char *c = strstr(b, "\"off\":[");
+                if (c && c[7] != ']') odd++;
+            }
+        }
+        ck(!odd, "rules with odd text in them: not kept", to_string(odd));
+        apply(4, one.c_str());
+        ck(apply(4, two.c_str()) && nm(0) == "New", "saves once memory works");
+        auto re = [&] {
+            D[4].on = false;
+            start(4, false);
+            run(2000);
+        };
+        re();
+        ck(nm(0) == "New" && D[4].alert == "", "restart: layout kept");
+        D[4].store["f:/panel.json"] = "{\"ti";
+        re();
+        ck(nm(0) == "OldA1", "damaged file: the backup loads", nm(0));
+        auto sv = D[4].store;
+        D[4].store["f:/panel.bak"] = "x";
+        re();
+        ck(nm(0) == "Unit 1.1" && D[4].alert.find("Layout lost") != string::npos, "both damaged: channel numbers and a warning",
+           nm(0) + ", " + D[4].alert);
+        D[4].store.erase("f:/panel.json");
+        D[4].store.erase("f:/panel.bak");
+        re();
+        re();
+        ck(nm(0) == "Unit 1.1" && D[4].alert.find("Layout lost") != string::npos, "files gone, second restart: still warned",
+           nm(0));
+        ck(apply(4, one.c_str()), "load backup");
+        run(1000);
+        ck(D[4].alert == "" && nm(0) == "OldA1", "warning clears");
+    }
+    if (t == "bypass") {
+        up();
+        apply(4, L("").c_str());
+        run(2500);
+        D[0].feed[0] = true;
+        run(1500);
+        ck(st(4, 0) == 6, "bypass shown", SN[st(4, 0)]);
+        run(25000);
+        ck(st(4, 0) == 6, "still shown while it lasts", SN[st(4, 0)]);
+        drop = [](int k, const Fr &f) { return k == 4 && pgnOf(f.id) == 61184; };
+        D[0].feed[0] = false;
+        tap(4, 0, true);
+        run(14000);
+        ck(st(4, 0) == 1, "all-clear lost: back to ON by itself", SN[st(4, 0)]);
+        drop = nullptr;
+        start(2, true);
+        *(int *)dlsym(D[2].h, "DEV") = 2;
+        run(6000);
+        ck(st(4, 0) == 5, "second unit with the same ID: clash shown", SN[st(4, 0)]);
+        D[2].on = false;
+        run(16000);
+        ck(st(4, 0) == 1, "clash clears", SN[st(4, 0)]);
+    }
+    if (t == "live") {
+        up();
+        string j = "{\"title\":\"K\",\"circuits\":[{\"name\":\"Nav\",\"unit\":1,\"ch\":1,\"off\":[\"2.1\"]},{\"name\":\"Anchor\","
+                   "\"unit\":2,\"ch\":1,\"off\":[\"1.1\"]}]}";
+        apply(4, j.c_str());
+        run(2500);
+        tap(4, 1, true);
+        run(4000);
+        tap(4, 0, true);
+        uint32_t t0 = T;
+        while (live(1, 0) && T - t0 < 9000) run(1);
+        ck(live(0, 0) && T - t0 > 1000 && T - t0 < 4000, "new light comes on: the other goes off after",
+           to_string(T - t0) + " ms");
+        run(1000);
+        tap(4, 1, true);
+        run(5000);
+        ck(live(1, 0) && !live(0, 0), "and the other way round");
+        D[0].fuse[0] = false;
+        cmds.clear();
+        tap(4, 0, true);
+        run(20000);
+        ck(live(1, 0) && st(4, 0) == 2, "new light's fuse is blown: the other stays on", SN[st(4, 0)]);
+        D[0].fuse[0] = true;
+        run(5000);
+        ck(live(0, 0) && !live(1, 0), "fuse replaced: now it goes off");
+        tap(4, 0, false);
+        run(1500);
+        tap(4, 1, true);
+        run(4000);
+        D[0].fuse[0] = false;
+        tap(4, 0, true);
+        run(5000);
+        tap(4, 0, false);
+        run(3000);
+        D[0].fuse[0] = true;
+        run(5000);
+        ck(live(1, 0) && !live(0, 0), "faulty one switched off again: nothing happens later");
+        tap(4, 0, true);
+        run(700);
+        tap(4, 1, false);
+        run(100);
+        tap(4, 1, true);
+        run(8000);
+        ck(live(1, 0) && !live(0, 0), "both tapped quickly: the last tap wins");
+        int dark = 0;
+        for (int k = 0; k < 300; k++) {
+            tap(4, 0, false);
+            tap(4, 1, true);
+            run(4000);
+            if (!live(1, 0)) continue;
+            D[0].fuse[0] = false;
+            loss = 0.3;
+            tap(4, 0, true);
+            run(9000);
+            loss = 0;
+            if (!live(1, 0)) dark++;
+            tap(4, 0, false);
+            run(1500);
+            D[0].fuse[0] = true;
+            run(1500);
+        }
+        ck(!dark, "blown fuse with 3 in 10 messages lost, 300 times: never both dark", to_string(dark));
+        int both = 0;
+        for (int k = 0; k < 60; k++) {
+            tap(4, 0, false);
+            tap(4, 1, true);
+            run(4500);
+            int d = 0;
+            for (int q = 0; q < 4; q++) {
+                D[0].fuse[0] = false;
+                tap(4, 0, true);
+                run(100 + rand() % 900);
+                D[0].fuse[0] = true;
+                run(rand() % 400);
+                D[0].fuse[0] = false;
+                run(3000);
+                d += !live(1, 0) && !live(0, 0);
+                tap(4, 0, false);
+                run(1200);
+            }
+            both += d;
+            D[0].fuse[0] = true;
+        }
+        ck(both == 0, "flickering connection: never both dark", to_string(both));
+    }
+    if (t == "failed") {
+        auto &A = D[4].alert;
+        up();
+        string j = "{\"title\":\"K\",\"circuits\":[{\"name\":\"Nav\",\"unit\":1,\"ch\":1,\"off\":[\"2.1\"]},{\"name\":\"Anchor\","
+                   "\"unit\":2,\"ch\":1}]}";
+        apply(4, j.c_str());
+        run(2500);
+        auto lost = [](int k, const Fr &f) { return k == 1 && pgnOf(f.id) == 127502; };
+        tap(4, 1, true);
+        run(1000);
+        drop = lost;
+        tap(4, 0, true);
+        run(3000);
+        ck(A == "", "rule still trying: no alert yet", A);
+        run(9000);
+        ck(A == "!Rule didn't work: Anchor still on" && live(1, 0), "rule never got through: red alert", A);
+        int w0 = D[4].wakes;
+        run(20000);
+        ck(D[4].wakes == w0 && A[0] == '!', "stays, and wakes the screen once");
+        drop = nullptr;
+        tap(4, 1, false);
+        run(1500);
+        ck(A == "" && !live(1, 0), "tapped off by hand: goes", A);
+        tap(4, 0, false);
+        run(1000);
+        tap(4, 1, true);
+        run(1000);
+        drop = lost;
+        tap(4, 0, true);
+        run(12000);
+        ck(A != "", "again: listed", A);
+        drop = nullptr;
+        sy<void (*)(int, int, int, bool)>(4, "sc_plotter")(sy<int (*)()>(1, "su_addr")(), 2, 1, false);
+        run(3000);
+        ck(A == "" && !live(1, 0), "switched off from a chart plotter: goes", A);
+        tap(4, 0, false);
+        run(1000);
+        tap(4, 1, true);
+        run(1000);
+        drop = lost;
+        tap(4, 0, true);
+        run(12000);
+        string only = "{\"circuits\":[{\"name\":\"Nav\",\"unit\":1,\"ch\":1}]}";
+        ck(A != "", "listed again", A);
+        apply(4, only.c_str());
+        run(1000);
+        ck(A == "", "its circuit removed: goes", A);
+        drop = nullptr;
+        apply(4, L("", ",\"timer\":1").c_str());
+        run(1500);
+        tap(4, 0, false);
+        run(1500);
+        tap(4, 0, true);
+        run(1000);
+        drop = [](int k, const Fr &f) { return k == 0 && pgnOf(f.id) == 127502; };
+        run(75000);
+        ck(A == "!Timer didn't work: A1 still on", "timer's switch-off lost: alert", A);
+        uint32_t t0 = T;
+        drop = nullptr;
+        while (live(0, 0) && T - t0 < 90000) run(10);
+        run(1000);
+        ck(!live(0, 0) && A == "", "it tries again a minute later, and the alert goes", to_string(T - t0) + " ms " + A);
+        epoch0 = 1797897600u + 8 * 3600 + 20 * 60 - T / 1000;
+        sy<void (*)(double, double)>(4, "sc_pos")(50.8, -1.3);
+        apply(4, L("", ",\"suntimer\":true").c_str());
+        run(1500);
+        tap(4, 0, true);
+        run(3000);
+        drop = [](int k, const Fr &f) { return k == 0 && pgnOf(f.id) == 127502; };
+        t0 = T;
+        while (A == "" && T - t0 < 2400000) run(1000);
+        ck(live(0, 0) && A == "!Sunrise switch-off didn't work: A1 still on", "sunrise switch-off lost: alert", A);
+        w0 = D[4].wakes;
+        run(150000);
+        ck(D[4].wakes == w0, "two more tries: no more waking");
+        D[4].on = false;
+        start(4, false);
+        drop = nullptr;
+        run(15000);
+        ck(!live(0, 0) && A == "", "screen restarted, network back: goes off", A);
+        tap(4, 0, true);
+        run(90000);
+        ck(live(0, 0), "turned on by hand afterwards: stays on");
+        j = "{\"circuits\":[{\"name\":\"Main\",\"unit\":1,\"ch\":1,\"with\":[\"1.2\",\"1.3\",\"1.4\",\"2.1\",\"2.2\",\"2.3\",\"2."
+            "4\"]}";
+        for (int k = 2; k <= 8; k++)
+            j += ",{\"name\":\"C" + to_string(k) + "\",\"unit\":" + to_string(k < 5 ? 1 : 2) +
+                 ",\"ch\":" + to_string(k < 5 ? k : k - 4) + "}";
+        apply(4, (j + "]}").c_str());
+        run(1500);
+        tap(4, 0, false);
+        run(4000);
+        drop = lost;
+        tap(4, 0, true);
+        run(12000);
+        ck(A.find("and 3 more") != string::npos, "four at once: one alert", A);
+        drop = nullptr;
+    }
+    if (t == "unit") {
+        start(0, true);
+        uint32_t t0 = T;
+        run(2000);
+        ck(firstStatus && firstStatus - t0 < 700, "status sent as soon as the address is claimed",
+           to_string(firstStatus - t0) + " ms");
+        start(1, true);
+        start(4, false);
+        run(12000);
+        apply(4, L("").c_str());
+        run(2500);
+        auto plot = [&](int ch, bool on) {
+            acks.clear();
+            sy<void (*)(int, int, int, bool)>(4, "sc_plotter")(sy<int (*)()>(0, "su_addr")(), 1, ch, on);
+            run(200);
+            if (acks.size() < 2) return -1;
+            return acks[1].b[1] >> 4 & 15;
+        };
+        int e = plot(1, true);
+        ck(e == 0 && live(0, 0), "chart plotter's command: done and acknowledged", to_string(e));
+        D[0].i2c = false;
+        e = plot(2, true);
+        ck(e == 2 && !live(0, 1), "relay board not answering: says it couldn't", to_string(e));
+        run(6000);
+        e = plot(1, true);
+        ck(e == 2, "nor claims that a relay it can't reach is already on", to_string(e));
+        D[0].i2c = true;
+        run(5000);
+        e = plot(2, true);
+        ck(e == 0 && live(0, 1), "answers again: done", to_string(e));
+        logs.clear();
+        start(2, true);
+        *(int *)dlsym(D[2].h, "DEV") = 2;
+        run(6000);
+        ck(hasLog("WARNING: another device") >= 2, "two units with one ID: both notice",
+           to_string(hasLog("WARNING: another device")));
+        D[2].on = false;
+        run(12000);
+        ck(hasLog("No other device is switch unit 1 now") == 1, "one gone: the other says so");
+    }
+    if (t == "wrap") {
+        T = 0xFFFFFFFFu - 20000;
+        up();
+        apply(4, L("", ",\"timer\":1").c_str());
+        int w = 0;
+        errs = 0;
+        for (int k = 0; k < 100; k++) {
+            bool on = k % 2;
+            tap(4, 0, on);
+            run(300);
+            w += live(0, 0) != on;
+        }
+        ck(!w && !errs, "50-day clock wrap: switching fine", to_string(w) + " " + to_string(errs));
+    }
+    if (t == "fixes") {
+        up();
+        apply(4, L("").c_str());
+        run(2500);
+        tap(4, 0, true);
+        tap(4, 5, true);
+        run(3000);
+        int seen = 0;
+        for (int k = 0; k < 20; k++) {
+            D[0].i2c = false;
+            run(700 + rand() % 900);
+            D[0].i2c = true;
+            run(1500);
+            if (st(4, 0) != 1) seen++;
+        }
+        ck(!seen, "relay board misses one or two answers: nothing shown", to_string(seen));
+        D[0].i2c = false;
+        D[0].tca[1] = 0xFF;
+        D[0].tca[3] = 0xFF;
+        run(7000);
+        char b[300];
+        sy<void (*)(int, char *, int)>(4, "sc_detail")(0, b, 300);
+        ck(st(4, 0) == 2 && strstr(b, "Relay board"), "relay board stops answering while running: fault and reason",
+           string(SN[st(4, 0)]) + " " + b);
+        ck(st(4, 5) == 1 && live(1, 1), "other unit unaffected");
+        D[0].i2c = true;
+        run(5000);
+        ck(live(0, 0) && st(4, 0) == 1 && !live(0, 1), "answers again: relays set as before", SN[st(4, 0)]);
+        D[0].fuse[0] = false;
+        run(2000);
+        D[0].i2c = false;
+        run(6000);
+        D[0].i2c = true;
+        run(5000);
+        sy<void (*)(int, char *, int)>(4, "sc_detail")(0, b, 300);
+        ck(st(4, 0) == 2 && !strstr(b, "Relay board"), "a blown fuse is still a fault afterwards", b);
+        D[0].fuse[0] = true;
+        run(3000);
+        int off = 0;
+        for (int k = 1; k <= 40; k++) {
+            D[0].on = false;
+            run(50);
+            D[0].store.erase("p:n2k:relays");
+            skipI2c = k;
+            start(0, true);
+            skipI2c = min(skipI2c, 3);
+            for (int q = 0; q < 2500; q++) {
+                run(1);
+                if (!live(0, 0)) {
+                    off++;
+                    break;
+                }
+            }
+            if (!live(0, 0)) {
+                skipI2c = 0;
+                tap(4, 0, true);
+                run(2000);
+            }
+        }
+        ck(!off, "restart with failed reads: relays held", to_string(off) + " of 40 dropped");
+        skipI2c = 0;
+        for (int i = 0; i < 4; i++) tap(4, i, true);
+        run(2000);
+        D[0].on = false;
+        D[0].tca[1] = 0xFF;
+        for (int c = 0; c < 8; c++) D[0].fuse[c] = true;
+        D[0].store.erase("p:n2k:relays");
+        start(0, true);
+        run(4000);
+        power(0, false);
+        run(1000);
+        power(0, true);
+        run(4000);
+        int on = 0;
+        for (int c = 0; c < 8; c++) on += live(0, c);
+        ck(on == 8, "all 8 on after a full reflash: restored at the next power-up", to_string(on) + " of 8");
+        tap(4, 0, false);
+        run(2000);
+        start(2, true);
+        *(int *)dlsym(D[2].h, "DEV") = 2;
+        run(6000);
+        ck(st(4, 0) == 5, "two units with one ID: clash shown");
+        D[2].on = false;
+        run(16000);
+        ck(st(4, 0) != 5, "clash clears");
+        T += 2160000000u;
+        run(16000);
+        ck(st(4, 0) != 5, "25 days later: still clear", SN[st(4, 0)]);
+        tap(4, 0, true);
+        run(2000);
+        ck(live(0, 0), "and it still switches");
+    }
+    printf("%s: %d passed, %d failed\n", t.c_str(), pass, failn);
+}

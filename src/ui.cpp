@@ -934,7 +934,9 @@ static void qr_block(lv_obj_t *parent, const char *data, const char *step, const
     setup_text(box, step, details);
 }
 
+static bool setupCode = false;   // the QR code is showing
 static void setup_show(bool codes) {
+    setupCode = codes;
     lv_obj_t *card = lv_obj_get_child(setup_panel, 0);
     if (setup_body) {
         lv_obj_add_flag(setup_body, LV_OBJ_FLAG_HIDDEN);
@@ -961,7 +963,7 @@ static void setup_show(bool codes) {
     }
 }
 
-void ui_setup_loaded() { if (setup_body) setup_show(false); }
+void ui_setup_loaded() { if (setup_body && setupCode) setup_show(false); }   // once: not each time the phone reloads it
 
 static void open_setup() {
     if (setup_panel) return;

@@ -2,6 +2,7 @@
 #include "net.h"
 #include "circuits.h"
 #include <LittleFS.h>
+#include <esp_heap_caps.h>
 #include <Preferences.h>
 
 PanelCfg cfg;
@@ -41,7 +42,10 @@ int config_find(uint8_t unit, uint8_t ch) {
 
 static bool parse_ref(const char *s, CircuitRef &r) {
     unsigned u, c;
-    if (!s || sscanf(s, "%u.%u", &u, &c) != 2 || u > 252 || c < 1 || c > 28) return false;
+    int used = 0;
+    // Digits only, and nothing after them: the setup page puts these in its HTML
+    if (!s || !isdigit((unsigned char)s[0]) || strspn(s, "0123456789.") != strlen(s) || strlen(s) > 6) return false;
+    if (sscanf(s, "%u.%u%n", &u, &c, &used) != 2 || s[used] || u > 252 || c < 1 || c > 28) return false;
     r = make_ref(u, c);
     return true;
 }
@@ -67,7 +71,9 @@ bool config_from_json(const char *json, size_t len, PanelCfg &out, char *err, si
     DeserializationError e = deserializeJson(doc, json, len);
     if (e) { snprintf(err, errlen, "Not a valid layout file (%s)", e.c_str()); return false; }
 
-    static PanelCfg c;   // static: too big for the stack
+    static PanelCfg *room = (PanelCfg *)heap_caps_malloc(sizeof(PanelCfg), MALLOC_CAP_SPIRAM);   // too big for the stack
+    if (!room) { snprintf(err, errlen, "Out of memory"); return false; }
+    PanelCfg &c = *room;
     memset(&c, 0, sizeof(c));
     copy_name(c.title, doc["title"] | "");
 
@@ -247,11 +253,19 @@ void config_load() {
 bool config_save(const PanelCfg &c) {
     JsonDocument doc;
     config_to_json(c, doc.to<JsonObject>());
+    if (doc.overflowed()) return false;   // out of memory: part of the layout is missing
+    const size_t want = measureJson(doc);
     File f = LittleFS.open(CONFIG_TMP, "w");
     if (!f) return false;
-    bool ok = serializeJson(doc, f) > 0;
+    bool ok = serializeJson(doc, f) == want;
     f.close();
-    if (!ok) return false;
+    // Read back what reached the flash: a cut-off file mustn't replace the good one
+    if (ok) {
+        f = LittleFS.open(CONFIG_TMP, "r");
+        ok = f && f.size() == want;
+        if (f) f.close();
+    }
+    if (!ok) { LittleFS.remove(CONFIG_TMP); return false; }
     if (LittleFS.exists(CONFIG_FILE)) {
         LittleFS.remove(CONFIG_BAK);
         LittleFS.rename(CONFIG_FILE, CONFIG_BAK);
@@ -260,4 +274,14 @@ bool config_save(const PanelCfg &c) {
     cfg_lost = false;
     remember_saved();
     return true;
+}
+
+uint32_t config_rev() {
+    JsonDocument doc;
+    config_to_json(cfg, doc.to<JsonObject>());
+    String json;
+    serializeJson(doc, json);
+    uint32_t h = 2166136261u;   // FNV-1a
+    for (size_t i = 0; i < json.length(); i++) h = (h ^ (uint8_t)json[i]) * 16777619u;
+    return h;
 }

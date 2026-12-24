@@ -34,7 +34,7 @@ struct AlertInfo {
     bool seen;        // dismissed
     bool minor;       // orange: everything works, but worth knowing. Otherwise red.
 };
-static const int MAX_ALERTS = 7;
+static const int MAX_ALERTS = 8;
 // words: a new alert, shown in the header in place of the battery reading; "" for none
 void ui_set_alerts(const AlertInfo *a, int n, const char *words);
 

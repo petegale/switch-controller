@@ -47,4 +47,5 @@ void config_to_json(const PanelCfg &c, JsonObject obj);
 // False if a circuit coming on would have the rules turn some circuit both on and off.
 // Checked when saving, not when loading, so an older layout is never thrown away for it.
 bool config_rules_ok(const PanelCfg &c, char *err, size_t errlen);
+uint32_t config_rev();   // a number made from the layout in use: a different layout has a different one
 int config_find(uint8_t unit, uint8_t ch);   // circuit index, or -1

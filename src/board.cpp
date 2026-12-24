@@ -64,10 +64,10 @@ static const int DATA_PINS[16] = {
 static esp_lcd_panel_handle_t panel = nullptr;
 
 // ---------- CH422G ----------
-static void ch422g_write(uint8_t addr, uint8_t val) {
+static bool ch422g_write(uint8_t addr, uint8_t val) {
     Wire.beginTransmission(addr);
     Wire.write(val);
-    Wire.endTransmission();
+    return Wire.endTransmission() == 0;
 }
 
 // Reset the touch controller so it comes up on address 0x5D, and turn on the backlight.
@@ -85,24 +85,45 @@ static void expander_and_touch_reset() {
 
 // ---------- Backlight and sleep ----------
 static bool asleep = false;    // backlight off, waiting for a touch
+static bool lightWanted = true, lightSet = true;   // lightSet: the expander took the last message
 static bool swallow = false;   // the touch that woke the screen: ignore it until the finger lifts
 
-static void set_backlight(bool on);
+// If the message to the expander fails, board_check_sleep() keeps trying
+static void set_backlight(bool on) {
+    lightWanted = on;
+    lightSet = ch422g_write(CH422G_OUT, (on ? EXIO_BL : 0) | EXIO_LCD_RST | (1 << 5) | EXIO_TP_RST);
+}
+
 void board_dark() { asleep = true; set_backlight(false); }   // board_wake lights it again
 
-static void set_backlight(bool on) {
-    ch422g_write(CH422G_OUT, (on ? EXIO_BL : 0) | EXIO_LCD_RST | (1 << 5) | EXIO_TP_RST);
+// Light the screen. It counts as asleep until the backlight is known to be on: otherwise
+// touches would switch circuits nobody can see.
+static bool wake(const char *why) {
+    set_backlight(true);
+    if (!lightSet) return false;
+    asleep = false;
+    lv_display_trigger_activity(NULL);   // restarts the sleep countdown
+    Log.printf("Screen awake%s\n", why);
+    return true;
+}
+
+static void relight() {
+    if (asleep && lightWanted) wake("");
+    else set_backlight(lightWanted);
 }
 
 void board_wake() {
     lv_display_trigger_activity(NULL);   // restarts the sleep countdown
     if (!asleep) return;
-    asleep = false;
-    set_backlight(true);
-    Log.println("Screen awake (alert)");
+    wake(" (alert)");
 }
 
 void board_check_sleep(uint32_t timeout_ms) {
+    static uint32_t triedAt = 0;
+    if (!lightSet && millis() - triedAt >= 200) {
+        triedAt = millis();
+        relight();
+    }
     if (!asleep && lv_display_get_inactive_time(NULL) > timeout_ms) {
         asleep = true;
         set_backlight(false);
@@ -151,7 +172,7 @@ static void recover_touch(bool ok) {
     Log.println("Touch not answering: resetting it");
     lost = true;
     expander_and_touch_reset();   // takes 0.4 s
-    if (asleep) set_backlight(false);
+    relight();   // the reset turned it on
     triedAt = millis();
 }
 
@@ -160,34 +181,35 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
     static int16_t lx = 0, ly = 0;
 
     uint8_t status;
+    uint8_t p[4];
     bool ok = gt911_read_reg(0x814E, &status, 1);
-    recover_touch(ok);
+    bool touched = ok && (status & 0x80) && (status & 0x0F);
+    bool placed = touched && gt911_read_reg(0x8150, p, 4);
+    recover_touch(ok && placed == touched);
     if (!ok) {
         pressed = false;   // a failed read could hide the finger lifting: don't leave it pressed
     } else if (status & 0x80) {
-        uint8_t points = status & 0x0F;
-        if (points > 0) {
-            uint8_t p[4];
-            if (gt911_read_reg(0x8150, p, 4)) {
+        if (touched) {
+            // Only a touch if its position was read: the last one is where something else was
+            // pressed. The chip keeps the reading until it's cleared, so the next look gets it.
+            if (placed) {
                 lx = p[0] | (p[1] << 8);
                 ly = p[2] | (p[3] << 8);
+                pressed = true;
+                gt911_write_reg(0x814E, 0);   // clear "buffer ready"
             }
-            pressed = true;
         } else {
             pressed = false;
+            gt911_write_reg(0x814E, 0);
         }
-        gt911_write_reg(0x814E, 0);   // clear "buffer ready"
     }
     data->point.x = lx;
     data->point.y = ly;
 
     // A touch while asleep only wakes the screen; it doesn't press anything.
     if (asleep && pressed) {
-        asleep = false;
         swallow = true;
-        set_backlight(true);
-        lv_display_trigger_activity(NULL);
-        Log.println("Screen awake");
+        if (lightSet) wake("");   // if that fails, board_check_sleep() keeps trying
     }
     if (swallow && !pressed) swallow = false;
     bool down = pressed && !asleep && !swallow;

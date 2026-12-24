@@ -37,7 +37,7 @@ static uint32_t timeBase = 0, timeBaseAt = 0;   // UTC seconds at millis() == ti
 // Before the time is known: hourly sums by hours since power-on
 static const int PEND_H = 72;
 static uint32_t pStamp[PEND_H];              // uptime hour + 1; 0 = empty
-static float pSum[PEND_H][HIST_METRICS];
+static float (*pSum)[HIST_METRICS];         // in the large memory (hist_begin)
 static uint16_t pN[PEND_H][HIST_METRICS];
 static uint32_t up_hour() { return millis() / 3600000UL; }
 static uint32_t demoBase = 0, demoBaseAt = 0;
@@ -96,6 +96,10 @@ static void save() {
 }
 
 void hist_begin() {
+    size_t sums = PEND_H * sizeof(*pSum);
+    pSum = (float (*)[HIST_METRICS])ps_malloc(sums);
+    if (!pSum) return;   // no history then, as if the store below didn't fit
+    memset(pSum, 0, sums);
     real = alloc_store();
     if (!real) return;
     File f = LittleFS.open(FILE_NAME, "r");

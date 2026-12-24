@@ -58,7 +58,7 @@ const AT=location.pathname.replace(/\/$/,'');   // the page's private address: r
 // The same faint waves as the screen, as a picture that fills the window
 {let p='';for(let k=-1;k<47;k++){const n=k*1.5;let d='M';for(let x=0;x<=800;x+=10)d+=`${x} ${(n*13-60+34*Math.sin(x/118+n*.055)+20*Math.sin(x/61-n*.09)+x*.06).toFixed(1)} `;p+=`<path d="${d}"/>`}
 document.getElementById('waves').innerHTML=`<svg width="100%" height="100%" viewBox="0 0 800 850" preserveAspectRatio="xMidYMid slice" fill=none stroke=#7fb5ad stroke-width=1.3>${p}</svg>`}
-let cfg=null,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,sense={},testUntil=0;
+let cfg=null,rev=0,saves=0,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,sense={},testUntil=0;
 const $=id=>document.getElementById(id),app=$('app');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=k=>k.unit+'.'+k.ch;
@@ -75,7 +75,26 @@ async function post(url,o){
   let r;
   try{r=await fetch(AT+url,{method:'POST',body:JSON.stringify(o||{})})}
   catch(e){throw Error("Couldn't reach the screen. Is this phone still on its Wi-Fi?")}
-  if(!r.ok){let e='Something went wrong';try{e=(await r.json()).error}catch(x){}throw Error(e)}
+  let j={};try{j=await r.json()}catch(x){}
+  if(!r.ok){const e=Error(j.error||'Something went wrong');e.old=r.status==409;throw e}
+  return j;
+}
+// Saves a layout. If it was changed somewhere else since this page read it, the screen says no:
+// show the new one instead of undoing it.
+async function save(c){
+  saves++;
+  try{rev=(await post('/api/config?rev='+rev,c)).rev;cfg=c}
+  catch(e){
+    if(!e.old)throw e;
+    try{await reload()}catch(x){}
+    throw Error("The layout was changed somewhere else, so this wasn't saved. This page now shows the new layout.");
+  }finally{saves++}
+}
+async function reload(){const s=await(await fetch(AT+'/api/state')).json();adopt(s)}
+function adopt(s){   // take the screen's layout, and draw the open page again
+  units=s.units;info=s;cfg=s.config;rev=s.rev;clearTimeout(orderTimer);orderTimer=0;
+  if(draft&&!get(cfg,draftKey)){draft=null;sense={};history.replaceState(null,'','#');show('')}
+  else if(!view||draft||view=='more')show(view);
 }
 // The state shown for a channel: on, off, fault, or why it isn't known
 function stateOf(kk){
@@ -142,12 +161,12 @@ function rulesOf(kk){   // every rule that involves this circuit, from both ends
   draft.circuits.forEach(o=>{if(o==k)return;
     if(o.with.includes(kk))out.push([`Follows ${esc(o.name)}, on and off`,key(o),'with',kk]);
     if(o.off.includes(kk))out.push([`Goes off when ${esc(o.name)} comes on`,key(o),'off',kk])});
-  if(k.timer)out.push([`Turns off after ${k.timer} minute${k.timer==1?'':'s'}`,kk,'timer','']);
+  if(k.timer)out.push([`Turns off after ${esc(k.timer)} minute${k.timer==1?'':'s'}`,kk,'timer','']);
   return out;
 }
 function rulesHtml(){
   const r=rulesOf(draftKey);
-  return(r.length?`<div class=list>${r.map(x=>`<div class=item><span class=say>${x[0]}</span><button class="arrow plain" data-unrule="${x[1]}|${x[2]}|${x[3]}" aria-label="Remove this rule">✕</button></div>`).join('')}</div>`
+  return(r.length?`<div class=list>${r.map(x=>`<div class=item><span class=say>${x[0]}</span><button class="arrow plain" data-unrule="${esc(x[1]+'|'+x[2]+'|'+x[3])}" aria-label="Remove this rule">✕</button></div>`).join('')}</div>`
     :'<p class=quiet>None.</p>')+'<p id=addrule><button data-addrule>Add a rule</button></p>';
 }
 function ruleForm(){
@@ -242,14 +261,14 @@ async function leave(){
       }
       if(draft.circuits.length>32)throw Error('The screen has room for 32 circuits');
       const c=conflict(draft);if(c)throw Error(c);
-      if(JSON.stringify(draft)!=JSON.stringify(cfg)){await post('/api/config',draft);cfg=draft}
+      if(JSON.stringify(draft)!=JSON.stringify(cfg))await save(draft);
       for(const s in sense){
         const[u,ch]=split(s),i=unitInfo(u);if(!i||i.sense==null)continue;
         const m=sense[s]?i.sense|1<<(ch-1):i.sense&~(1<<(ch-1));
         if(m!=i.sense){await post('/api/sense',{unit:u,mask:m});i.sense=m}
       }
     }else{
-      const c={...cfg,title:$('title').value.trim()};await post('/api/config',c);cfg=c;
+      const c={...cfg,title:$('title').value.trim()};await save(c);
     }
     msg('Saved');return true;
   }catch(e){msg(e.message,true);if($('undo'))$('undo').hidden=false;return false}
@@ -294,8 +313,12 @@ function live(){
   if(draft)senseRow();
 }
 async function poll(){
+  const n=saves;
   try{const s=await(await fetch(AT+'/api/state')).json();units=s.units;info=s;
-    if(!cfg){cfg=s.config;show(hash())}else live();
+    if(!cfg){cfg=s.config;rev=s.rev;show(hash())}
+    // Changed on another phone: take it, unless something here isn't saved yet
+    else if(s.rev!=rev&&n==saves&&!(saves%2)&&!orderTimer&&!leaving&&!$('rkind')&&(readForm(),!changed()))adopt(s);
+    else live();
     if(poll.lost){poll.lost=false;msg('')}}
   catch(e){poll.lost=true;msg("Lost contact with the screen. Is this phone still on its Wi-Fi?",true)}
 }
@@ -335,7 +358,7 @@ async function loadFile(text){
     c.circuits.forEach(k=>{delete k.group;k.off=k.off||[];k.with=k.with||[];k.timer=k.timer||0});
   }catch(x){msg('That file is not a layout file',true);return}
   if(!confirm(`Replace the layout on the screen with this file (${c.circuits.length} circuits)?`))return;
-  await act(async()=>{await post('/api/config',c);cfg=c;show(view)},'Layout loaded');
+  await act(async()=>{await save(c);await reload()},'Layout loaded');
 }
 function move(kk,dir){
   const a=cfg.circuits,i=a.findIndex(k=>key(k)==kk),light=!!a[i].bulb;let j=i+dir;
@@ -345,7 +368,7 @@ function move(kk,dir){
   const b=document.querySelector(`[data-move="${kk}"][data-dir="${dir}"]`);if(b)b.focus();
   clearTimeout(orderTimer);orderTimer=setTimeout(saveOrder,1200);   // once, after the last tap
 }
-async function saveOrder(){orderTimer=0;try{await post('/api/config',cfg);msg('Saved')}catch(e){msg(e.message,true)}}
+async function saveOrder(){orderTimer=0;try{await save(cfg);msg('Saved')}catch(e){msg(e.message,true)}}
 
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
@@ -375,7 +398,7 @@ document.addEventListener('click',async e=>{
   else if('remove'in d){
     const kk=draftKey,n=nameOf(cfg,kk);if(!confirm(`Remove ${n} from the screen? Its rules go too.`))return;
     const c=copy(cfg);c.circuits=c.circuits.filter(k=>key(k)!=kk);c.circuits.forEach(k=>{k.off=k.off.filter(r=>r!=kk);k.with=k.with.filter(r=>r!=kk)});
-    try{await post('/api/config',c);cfg=c;draft=null;sense={};view='';history.pushState(null,'','#');show('');msg(`${n} removed`)}catch(x){msg(x.message,true)}
+    try{await save(c);draft=null;sense={};view='';history.pushState(null,'','#');show('');msg(`${n} removed`)}catch(x){msg(x.message,true)}
   }
   else if('bmvsave'in d){const k=$('bmvkey').value.replace(/\s/g,'');if(!/^[0-9a-f]{32}$/i.test(k)){msg('The key is 32 characters: 0 to 9 and A to F',true);return}act(async()=>{await post('/api/bmv',{key:k});$('bmvkey').value=''},'Key saved')}
   else if('bmvoff'in d){if(confirm('Turn off the battery monitor? You would need the key to set it up again.'))act(()=>post('/api/bmv',{key:''}),'Battery monitor turned off')}

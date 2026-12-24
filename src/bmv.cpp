@@ -15,11 +15,13 @@
 static const uint16_t VICTRON_ID = 0x02E1;
 static const uint8_t TYPE_BATTERY_MONITOR = 0x02;
 
-static uint8_t key[16];
-static bool haveKey = false;
 static bool started = false;
 
+// Set by the main loop, used by the Bluetooth task: change or copy these only inside the lock
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t key[16];
+static volatile bool haveKey = false;
+static uint32_t keyNumber = 0;   // goes up with each change of key
 static BmvData last;
 static uint32_t lastAt = 0;   // millis() of the last good reading, 0 = none
 
@@ -52,13 +54,19 @@ static void handle(const uint8_t *m, size_t len) {
     if (len < 2 + 8 + 15 || (m[0] | (m[1] << 8)) != VICTRON_ID) return;
     const uint8_t *d = m + 2;
     size_t dl = len - 2;
-    if (d[4] != TYPE_BATTERY_MONITOR || d[7] != key[0]) return;
+    uint8_t k[16];
+    portENTER_CRITICAL(&lock);
+    bool have = haveKey;
+    uint32_t number = keyNumber;
+    memcpy(k, key, 16);
+    portEXIT_CRITICAL(&lock);
+    if (!have || d[4] != TYPE_BATTERY_MONITOR || d[7] != k[0]) return;
 
     uint8_t counter[16] = { d[5], d[6] }, stream[16], plain[16] = {};
     size_t off = 0, n = dl - 8 > 16 ? 16 : dl - 8;
     mbedtls_aes_context aes;
     mbedtls_aes_init(&aes);
-    mbedtls_aes_setkey_enc(&aes, key, 128);
+    mbedtls_aes_setkey_enc(&aes, k, 128);
     mbedtls_aes_crypt_ctr(&aes, n, &off, counter, stream, d + 8, plain);
     mbedtls_aes_free(&aes);
 
@@ -88,8 +96,20 @@ static void handle(const uint8_t *m, size_t len) {
     r.alarm = alarm;
 
     portENTER_CRITICAL(&lock);
-    last = r;
-    lastAt = millis() ? millis() : 1;   // 0 means none; never stamp it in the future
+    if (number == keyNumber) {   // not if the key changed meanwhile: it may not be ours now
+        last = r;
+        lastAt = millis() ? millis() : 1;   // 0 means none; never stamp it in the future
+    }
+    portEXIT_CRITICAL(&lock);
+}
+
+// k: the new key, or nullptr for none. Forgets the last reading.
+static void change_key(const uint8_t *k) {
+    portENTER_CRITICAL(&lock);
+    if (k) memcpy(key, k, 16);
+    haveKey = k != nullptr;
+    keyNumber++;
+    lastAt = 0;
     portEXIT_CRITICAL(&lock);
 }
 
@@ -121,29 +141,23 @@ static void start_scan() {
 }
 
 void bmv_begin(const char *key_hex) {
-    if (parse_key(key_hex, key)) {
-        haveKey = true;
+    uint8_t k[16];
+    if (parse_key(key_hex, k)) {
+        change_key(k);
         start_scan();
     }
 }
 
 bool bmv_set_key(const char *key_hex) {
     if (!key_hex || !*key_hex) {
-        haveKey = false;
+        change_key(nullptr);
         if (started) NimBLEDevice::getScan()->stop();
-        portENTER_CRITICAL(&lock);
-        lastAt = 0;
-        portEXIT_CRITICAL(&lock);
         Log.println("Battery monitor: off");
         return true;
     }
     uint8_t k[16];
     if (!parse_key(key_hex, k)) return false;
-    memcpy(key, k, 16);
-    portENTER_CRITICAL(&lock);
-    lastAt = 0;
-    portEXIT_CRITICAL(&lock);
-    haveKey = true;
+    change_key(k);
     start_scan();
     return true;
 }

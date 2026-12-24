@@ -8,6 +8,14 @@ It controls NMEA 2000 switch units, such as the [Waveshare 8-relay switch unit](
 Tap to toggle. Each tap goes out on NMEA 2000 (CAN on GPIO15/16) as PGN 127502 to the switch unit whose ID matches the circuit's unit.
 The switches then follow what the units report in PGN 127501, so they show the real state.
 
+![The switches: lights on the left with bulbs, everything else on the right, and circuits that are on in green](docs/switches.png)
+
+| Battery | Tanks |
+|---|---|
+| ![Battery page: voltage, current, state of charge and starter battery](docs/battery.png) | ![Tank page: fresh water and fuel levels](docs/tanks.png) |
+
+These are drawn by the firmware's own code on a computer, at the 5" screen's size, with made-up readings.
+
 ## Download and flash
 Firmware, ready to flash (version 0.3.0). The rest of this page describes the current code, which is newer: the battery and tank pages, alerts, sunrise switch-off and Wi-Fi updates aren't in 0.3.0. For those, [build from source](#build-from-source).
 
@@ -59,7 +67,7 @@ Swipe left or right to move between the switches, the battery and the tanks. It 
 The time comes from the chartplotter, the internet (on your Wi-Fi) or the phone that opens the setup page, whichever is first. A CR927 coin cell keeps it through a power cut.
 
 ## Alerts
-A new alert shows in words in the header for 10 seconds, then as a triangle. Tap it for the list. Red alerts need you now: a lost layout, units with no signal or the same ID, and battery alarms. Orange ones leave everything working: no time or position for a sunrise switch-off, a flat clock battery (checked at start-up) and test data showing. The number beside the triangle counts the alerts you haven't dismissed. **Dismiss all** leaves just the triangle, in the same colour as the rest of the header. Each alert goes when its problem is fixed, and comes back if it happens again or the screen restarts.
+A new alert shows in words in the header for 10 seconds, then as a triangle. Tap it for the list. Red alerts need you now: a lost layout, units with no signal or the same ID, battery alarms, and a rule, timer or sunrise switch-off that didn't work. Orange ones leave everything working: no time or position for a sunrise switch-off, a flat clock battery (checked at start-up) and test data showing. The number beside the triangle counts the alerts you haven't dismissed. **Dismiss all** leaves just the triangle, in the same colour as the rest of the header. Each alert goes when its problem is fixed, and comes back if it happens again or the screen restarts.
 
 ## Settings
 The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings: brightness, night mode and **Set up from phone**.
@@ -73,7 +81,7 @@ Everything about the circuits is set from a phone, with no laptop or reflashing:
 2. Scan the first to join the screen's Wi-Fi network ("Switch panel" and 4 characters). The password is shown under it.
 3. Scan the second to open the setup page. Its address is shown under it, and ends in 8 random characters that only this screen knows. They keep others on the same Wi-Fi out without a login, and never change, so you can bookmark the page.
 4. Once the page has loaded, the screen says to keep its panel open instead of showing the codes. **Show QR codes** brings them back, for another phone.
-5. Make the changes. They're saved when you leave each page.
+5. Make the changes. They're saved when you leave each page. If the layout has been changed on another phone meanwhile, yours isn't saved: the page says so and shows the new one.
 6. When you've finished, tap the **X** on the screen. Wi-Fi turns off again. It also turns itself off after 15 minutes without the page being used.
 
 The setup page lists the circuits as the screen shows them: lights, then everything else, with arrows to change the order. Tap a circuit to change it:
@@ -93,12 +101,14 @@ The layout is saved in the screen's flash (`/panel.json`). Until one is saved, t
 
 ## Rules
 Each circuit can have:
-- **Switch these off when it comes on:** an interlock, such as Anchor off when Nav comes on.
+- **Switch these off when it comes on:** an interlock, such as Anchor off when Nav comes on. It waits until the switch unit confirms the new light really has power, which takes about 2 seconds. If the new light shows a fault, the old one stays on. A circuit with no sense wire can't show a fault, so there it only waits.
 - **These follow it, on and off:** linked circuits.
 - **Switch off after a number of minutes.**
 - **Ask before switching from the screen:** a Yes/Cancel question before a tap takes effect.
 
 Rules act on what the switch units report, so they work however a circuit was switched: from this screen, a chart plotter or a unit's console. They run on this screen, so they stop if it's off or fails. Switching itself still works without it. Anything safety-critical belongs in the switch unit firmware instead.
+
+If a rule's switching doesn't get through, the screen tries 4 times over 8 seconds, then shows a red alert. A timer or a sunrise switch-off is tried again after that too. The alert goes when the circuit is as the rule wanted, or when you tap it.
 
 ## Build from source
 Open the folder in VS Code with the pioarduino extension.
@@ -109,12 +119,16 @@ Pick the environment for your screen in the PlatformIO toolbar, then Build and U
 The serial monitor runs at 115200. It logs switching, faults, rules, units found and Wi-Fi. Type `help` for its commands.
 
 ### Updating over Wi-Fi
-Once the screen is on your Wi-Fi, it takes updates with `espota.py` (it's in the Arduino framework's `tools` folder) at `switch-panel-XXXX.local`, where XXXX is as in its setup network's name. The same log and commands are there over telnet. Both need the screen's update password:
-- Each screen makes its own at random the first time it starts. It isn't in the firmware, so a firmware file is safe to share.
-- To see it, plug in USB and type `password` in the serial monitor. It's never shown over Wi-Fi.
-- To change it, type `password` and a new one of 12 to 32 characters, over USB or telnet.
+Once the screen is on your Wi-Fi, it takes updates with `espota.py` (it's in the Arduino framework's `tools` folder) at `switch-panel-XXXX.local`, where XXXX is as in its setup network's name. The same log and commands are there over telnet. Each has its own password:
+- Each screen makes its own update password at random the first time it starts. It isn't in the firmware, so a firmware file is safe to share.
+- The telnet password is made from the update password, but can't be turned back into it.
+- To see both, plug in USB and type `password` in the serial monitor. To change them, type `password` and a new update password of 12 to 32 characters. Neither works over Wi-Fi.
+- After 3 wrong update passwords, the screen takes no updates for 30 seconds.
 
-Telnet isn't encrypted, so only use it on a network you trust.
+Telnet isn't encrypted, so anyone on the same network could see its password and use the log, but not send an update. Only use it on a network you trust.
+
+### Tests
+`test/run.sh` runs the firmware of the touchscreen and the switch units together on a computer, on a pretend NMEA 2000 network with pretend relays and fuses. It checks taps, rules, timers, faults, alerts and lost messages in a few seconds. It's for a Mac, and needs one build first (for the libraries) and the [switch unit's project](https://github.com/petegale/switch-bank-waveshare) next to this one.
 
 ## Spacing and sizes
 Margins and gaps are set at the top of `src/ui.cpp`, in pixels for the 800 x 480 screen.
@@ -123,7 +137,11 @@ Font sizes for each screen are in `FONTS_SMALL` and `FONTS_LARGE` in the same fi
 The fonts only have plain letters, numbers and punctuation (and the lightbulb), so other characters in names show as `?`.
 
 ## Case for the 5" screen
-A two-part case for mounting the ESP32-S3-Touch-LCD-5B in a panel, designed to keep water out. It hasn't been printed or tested yet. The files are in [`case`](case):
+A two-part case for mounting the ESP32-S3-Touch-LCD-5B in a panel, designed to keep water out. It hasn't been printed or tested yet.
+
+![The case from the front, with the screen in it, and from the back, with the holes for the connector and breather](docs/case.png)
+
+The files are in [`case`](case):
 - [`rim.stl`](case/rim.stl): the front rim that holds the screen, 139 x 100 mm. Print it in PA12 nylon (MJF).
 - [`rear_case.stl`](case/rear_case.stl): the back, 131 x 92 mm. Print it in 9600 resin (SLA).
 - [`BOM.txt`](case/BOM.txt): everything to buy, with suppliers and prices from December 2026.
@@ -131,7 +149,11 @@ A two-part case for mounting the ESP32-S3-Touch-LCD-5B in a panel, designed to k
 Buy and measure the connector and breather before ordering the prints, as the holes are sized for them. The STL files are in millimetres. The case doesn't fit the 4.3" screen.
 
 ## Files
-- `src/main.cpp`: NMEA 2000, the switch units heard, switch states, rules and timers
+- `src/main.cpp`: start-up, the main loop, tanks and the console
+- `src/units.cpp`: the switch units heard on NMEA 2000, and each switch's state
+- `src/rules.cpp`: switching circuits, checking they switched, rules and timers
+- `src/sun_off.cpp`: the sunrise switch-off
+- `src/alerts.cpp`: the alerts and the press-and-hold card
 - `src/ui.cpp`: the switch screen, automatic layout, settings and the setup panel
 - `src/panel_config.cpp`: the saved layout (JSON in flash) and its checks
 - `src/circuits.h`: the default layout
@@ -148,6 +170,7 @@ Buy and measure the connector and breather before ordering the prints, as the ho
 - `src/waves.cpp`: the faint wave lines behind the pages
 - `src/board.cpp`: screen, touch and backlight set-up. Both boards share pins; only the screen size and timings differ.
 - `src/n2k_twai.cpp`: the CAN driver, shared with the switch unit firmware
+- `test/`: the tests
 - `case/`: the case for the 5" screen, and its parts list
 
 ## Not tested yet

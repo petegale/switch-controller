@@ -8,12 +8,14 @@
 #include <time.h>
 #include <esp_app_desc.h>
 #include <lwip/sockets.h>
+#include <mbedtls/sha256.h>
 
 LogOut Log;
 
 static Preferences *store = nullptr;
 static char ssid[33] = "";
 static char updatePw[33] = "";
+static char logPw[17] = "";   // for telnet: made from the update password, but can't be turned back into it
 static char host[32] = "";
 static char hostLocal[40] = "";
 static bool otaStarted = false;
@@ -23,6 +25,8 @@ static WiFiServer telnet(23);
 static WiFiClient client;
 static bool authed = false;
 static int tries = 0;
+static uint32_t connectedAt = 0;
+static const uint32_t LOGIN_MS = 30000;   // to log in, or a dropped connection would block the next
 static char line[64];
 static int len = 0;
 
@@ -66,11 +70,20 @@ static void start_station(uint32_t ms = LOOK_MS) {
 }
 
 const char *net_update_password() { return updatePw; }
+const char *net_log_password() { return logPw; }
+
+static void make_log_password() {
+    uint8_t h[32];
+    String s = String("switch panel log:") + updatePw;
+    mbedtls_sha256((const uint8_t *)s.c_str(), s.length(), h, 0);
+    for (int i = 0; i < 8; i++) snprintf(logPw + 2 * i, 3, "%02x", h[i]);
+}
 
 bool net_set_update_password(const char *p) {
     size_t n = strlen(p);
     if (n < 12 || n > 32 || !store->putString("updatepw", p)) return false;
     strlcpy(updatePw, p, sizeof(updatePw));
+    make_log_password();
     if (otaStarted) ArduinoOTA.setPassword(updatePw);
     return true;
 }
@@ -78,12 +91,12 @@ bool net_set_update_password(const char *p) {
 // Made at random by each screen the first time, so there's none in the firmware
 static void load_update_password() {
     strlcpy(updatePw, store->getString("updatepw", "").c_str(), sizeof(updatePw));
-    if (updatePw[0]) return;
+    if (updatePw[0]) { make_log_password(); return; }
     static const char *A = "abcdefghjkmnpqrstuvwxyz23456789";
     char b[17];
     for (int i = 0; i < 16; i++) b[i] = A[esp_random() % 31];
     b[16] = 0;
-    if (!net_set_update_password(b)) strlcpy(updatePw, b, sizeof(updatePw));   // not saved: good until a restart
+    if (!net_set_update_password(b)) { strlcpy(updatePw, b, sizeof(updatePw)); make_log_password(); }   // not saved: good until a restart
 }
 
 void net_begin(Preferences &prefs) {
@@ -118,13 +131,27 @@ bool net_connected() { return ssid[0] && WiFi.status() == WL_CONNECTED; }
 String net_ip() { return net_connected() ? WiFi.localIP().toString() : String(""); }
 const char *net_host() { return hostLocal; }
 
+// Changed a second later, so the setup page gets its answer first: the screen may leave the
+// network the phone is on
+static struct { bool used; uint32_t at; char ssid[33], pass[64]; } nextNet;
+
 bool net_set(const char *s, const char *p, char *err, size_t errlen) {
     if (strlen(s) > 32) { snprintf(err, errlen, "The network name is at most 32 characters"); return false; }
     if (strlen(p) > 63) { snprintf(err, errlen, "The password is at most 63 characters"); return false; }
+    strlcpy(nextNet.ssid, s, sizeof(nextNet.ssid));
+    strlcpy(nextNet.pass, p, sizeof(nextNet.pass));
+    nextNet.at = millis();
+    nextNet.used = true;
+    return true;
+}
+
+static void change_network() {
+    nextNet.used = false;
     WiFi.disconnect(false, true);
-    strlcpy(ssid, s, sizeof(ssid));
+    strlcpy(ssid, nextNet.ssid, sizeof(ssid));
     store->putString("stassid", ssid);
-    store->putString("stapass", p);
+    store->putString("stapass", nextNet.pass);
+    memset(nextNet.pass, 0, sizeof(nextNet.pass));
     if (ssid[0]) {
         paused = false;
         start_station();
@@ -133,7 +160,6 @@ bool net_set(const char *s, const char *p, char *err, size_t errlen) {
         WiFi.mode(WiFi.getMode() & WIFI_AP ? WIFI_AP : WIFI_OFF);
         Log.println("Wi-Fi network forgotten");
     }
-    return true;
 }
 
 void net_scan_start() {
@@ -161,12 +187,17 @@ void net_scan_json(String &out) {
     serializeJson(d, out);
 }
 
+static int otaWrong = 0;
+static bool otaResting = false;
+static uint32_t otaRestFrom = 0;
+
 static void start_ota() {
     ArduinoOTA.setHostname(host);
     ArduinoOTA.setPassword(updatePw);
     ArduinoOTA.setRebootOnSuccess(true);
     ArduinoOTA.setTimeout(4000);   // it tries 4 times: rides out about 15 s of bad Wi-Fi, not 4
     ArduinoOTA.onStart([] {
+        otaWrong = 0;
         // The upload blocks the loop for ~20 s: stop the loop watchdog restarting us
         disableLoopWDT();
         board_dark();   // writing flash makes the picture flicker; the restart lights it again
@@ -174,6 +205,13 @@ static void start_ota() {
     });
     ArduinoOTA.onEnd([] { Log.println("Update over Wi-Fi: done, restarting"); });
     ArduinoOTA.onError([](ota_error_t e) {
+        if (e == OTA_AUTH_ERROR) {
+            // Checking each password stops the screen for a moment, so after 3 wrong ones take
+            // no more for 30 s. Nothing had started, so there's nothing to put back.
+            if (++otaWrong >= 3) { otaWrong = 0; otaRestFrom = millis(); otaResting = true; }
+            Log.printf("Update over Wi-Fi: wrong password%s\n", otaResting ? ", taking no more for 30 s" : "");
+            return;
+        }
         Log.printf("Update over Wi-Fi failed (%u)\n", e);
         board_wake();
         enableLoopWDT();
@@ -190,6 +228,13 @@ static void handle_telnet() {
         if (client && client.connected()) { c.println("Someone else is connected"); c.stop(); }
         else {
             client = c;
+            connectedAt = millis();
+            // Notice a connection that has gone without saying so
+            int on = 1, idle = 30, every = 10, times = 3;
+            setsockopt(client.fd(), SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+            setsockopt(client.fd(), IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+            setsockopt(client.fd(), IPPROTO_TCP, TCP_KEEPINTVL, &every, sizeof(every));
+            setsockopt(client.fd(), IPPROTO_TCP, TCP_KEEPCNT, &times, sizeof(times));
             authed = false;
             tries = 0;
             len = 0;
@@ -197,6 +242,7 @@ static void handle_telnet() {
         }
     }
     if (!client || !client.connected()) { authed = false; return; }
+    if (!authed && millis() - connectedAt >= LOGIN_MS) { client.stop(); return; }
     while (client.available()) {
         char ch = client.read();
         if (ch != '\n' && ch != '\r') { if (len < (int)sizeof(line) - 1) line[len++] = ch; continue; }
@@ -204,7 +250,7 @@ static void handle_telnet() {
         line[len] = 0;
         len = 0;
         if (!authed) {
-            if (!strcmp(line, updatePw)) {
+            if (!strcmp(line, logPw)) {
                 authed = true;
                 // The firmware's fingerprint (start of its ELF SHA-256), to check an update went on
                 char sha[17];
@@ -218,11 +264,12 @@ static void handle_telnet() {
             }
             continue;
         }
-        run_command(line);
+        run_command(line, false);
     }
 }
 
 void net_loop() {
+    if (nextNet.used && millis() - nextNet.at >= 1000) change_network();
     if (!ssid[0] || paused) return;
     bool up = WiFi.status() == WL_CONNECTED;
     if (up && !wasConnected) {
@@ -252,6 +299,7 @@ void net_loop() {
         start_station(LOOK_AGAIN_MS);
     }
     if (!otaStarted) return;
-    ArduinoOTA.handle();
+    if (otaResting && millis() - otaRestFrom >= 30000) otaResting = false;
+    if (!otaResting) ArduinoOTA.handle();
     handle_telnet();
 }
