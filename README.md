@@ -122,6 +122,14 @@ They're scaled automatically from the screen height, so the 5B gets the same lay
 Font sizes for each screen are in `FONTS_SMALL` and `FONTS_LARGE` in the same file.
 The fonts only have plain letters, numbers and punctuation (and the lightbulb), so other characters in names show as `?`.
 
+## Case for the 5" screen
+A two-part case for mounting the ESP32-S3-Touch-LCD-5B in a panel, designed to keep water out. It hasn't been printed or tested yet. The files are in [`case`](case):
+- [`rim.stl`](case/rim.stl): the front rim that holds the screen, 139 x 100 mm. Print it in PA12 nylon (MJF).
+- [`rear_case.stl`](case/rear_case.stl): the back, 131 x 92 mm. Print it in 9600 resin (SLA).
+- [`BOM.txt`](case/BOM.txt): everything to buy, with suppliers and prices from December 2026.
+
+Buy and measure the connector and breather before ordering the prints, as the holes are sized for them. The STL files are in millimetres. The case doesn't fit the 4.3" screen.
+
 ## Files
 - `src/main.cpp`: NMEA 2000, the switch units heard, switch states, rules and timers
 - `src/ui.cpp`: the switch screen, automatic layout, settings and the setup panel
@@ -140,6 +148,7 @@ The fonts only have plain letters, numbers and punctuation (and the lightbulb), 
 - `src/waves.cpp`: the faint wave lines behind the pages
 - `src/board.cpp`: screen, touch and backlight set-up. Both boards share pins; only the screen size and timings differ.
 - `src/n2k_twai.cpp`: the CAN driver, shared with the switch unit firmware
+- `case/`: the case for the 5" screen, and its parts list
 
 ## Not tested yet
 Both screens run on the bench with a real switch unit. These haven't been tried yet:

@@ -1,0 +1,134 @@
+KELPIE SCREEN CASE - BILL OF MATERIALS
+Waveshare 5" panel case. Prices checked 24 December 2026.
+Prices change, so confirm at checkout. Delivery is not included.
+
+
+PRINTED PARTS
+
+1. Rear case
+   Qty:       1
+   File:      rear_case.stl
+   Material:  9600 resin (SLA)
+   Supplier:  JLC3DP
+   URL:       https://jlc3dp.com
+
+2. Rim
+   Qty:       1
+   File:      rim.stl
+   Material:  PA12 nylon (MJF)
+   Supplier:  JLC3DP
+   URL:       https://jlc3dp.com
+
+
+CONNECTOR AND BREATHER
+Buy and measure these before you order the prints.
+
+3. M12 5-pin male panel connector, A-coded, PG9, with nut, seal and wires
+   Qty:       1
+   Supplier:  RS, stock no. 877-1154
+   Price:     about £11.08 ex VAT
+   URL:       https://uk.rs-online.com/web/p/industrial-circular-connectors/8771154
+
+4. M12 x 1.5 breather, Amphenol VENT-PS1YBK-N8001
+   Qty:       1
+   Supplier:  RS, stock no. 174-9496 (sold singly)
+   Price:     about £2.75 ex VAT
+   URL:       https://uk.rs-online.com/web/p/enclosure-ventilation/1749496
+   Note:      Same maker's part as 174-9246, which is a bag of 5.
+              Check that a nut is included. If not, add an M12 x 1.5 nut.
+
+RS website was down for maintenance when last checked.
+Phone 03457 201201 or email rsorders@rs.rsgroup.com
+
+
+FIXINGS
+Quantities include spares.
+
+5. M3 x 16 flanged button screw, ISO 7380-2, A4 stainless (holds rear case)
+   Qty:       12 (10 needed)
+   Supplier:  Accu, SSBF-M3-16-A4
+   Price:     £0.21 each for 12
+   URL:       https://www.accu.co.uk/flanged-button-screws/376810-SSBF-M3-16-A4
+
+6. M3 countersunk Torx T10 screw, ISO 14581, A4 stainless (holds rim to panel)
+   Qty:       6 (4 needed)
+   Length:    16 mm for a 4 mm panel
+              25 mm for a 10 mm panel
+              30 mm for an 18 mm panel
+   Supplier:  Accu, SHK-M3-16-V2-A4 is the 16 mm version
+   Price:     £0.25 each for 6 (16 mm)
+   URL:       https://www.accu.co.uk/torx-countersunk-screws/474340-SHK-M3-16-V2-A4
+   Note:      Change the length on that page. Don't swap for ISO 10642
+              socket countersunk screws, as their heads are too big.
+
+7. M3 hex nut, DIN 934, A4 stainless
+   Qty:       6 (4 needed)
+   Supplier:  Accu, HPN-M3-A4
+   URL:       https://www.accu.co.uk/hexagon-nuts/7907-HPN-M3-A4
+
+8. M3 x 7 flat washer, DIN 125 form A, A4 stainless
+   Qty:       6 (4 needed)
+   Supplier:  Accu, HPW-M3-A4
+   URL:       https://www.accu.co.uk/metric-flat-washers/72508-HPW-M3-A4
+
+9. M3 heat-set insert, short, 3.0 mm long, brass
+   Qty:       1 pack of 100 (10 needed)
+   Supplier:  3DJake, CNC Kitchen M3 Short
+   Price:     £9.65 a pack
+   URL:       https://www.3djake.uk/cnc-kitchen/threaded-inserts-m3-short
+   Note:      Don't use longer ones. The holes are only 4.3 mm deep.
+
+
+SEALING
+
+10. Sikaflex-295 UV, black, 300 ml
+    Qty:       1
+    Supplier:  Force 4 Chandlery
+    Price:     £48.95 (stock unclear, may take up to 14 days)
+    URL:       https://www.force4.co.uk/sikaflex-295uv-black-300ml.html
+    Note:      ASK SIKA BEFORE BUYING. Sika suggests 295 UV for plastic
+               windows and Sikaflex-296 for ordinary glass. Ask which suits
+               a glass screen in a PA12 nylon rim, and which primer to use.
+
+11. Closed-cell silicone foam sheet, 1.5 mm, plain (case gasket)
+    Qty:       1 piece, at least 200 x 150 mm
+    Supplier:  Viking Extrusions, VGD16SH
+    Price:     on request
+    URL:       https://www.vikingextrusions.co.uk/shop/silicone-sponge-sheet/general-purpose-silicone-sponge-sheet/
+
+12. Closed-cell silicone foam sheet, 2 mm, plain (panel gasket)
+    Qty:       1 piece, at least 200 x 150 mm
+    Supplier:  Viking Extrusions, VGD16SH
+    Price:     on request
+    URL:       same as item 11
+    Note:      Softer is better. Ask if their softest grade, VGD10SH,
+               comes in 1.5 mm and 2 mm.
+
+
+SMALL ITEMS
+No specific product chosen. You may have some of these already.
+
+13. Primer for nylon                     as Sika advises (see item 10)
+14. NMEA 2000 Micro-C drop cable         1, female at the case end, up to 6 m
+15. NMEA 2000 T-piece                    1
+16. Bootlace ferrules, 0.34 mm2          4
+17. Heat-shrink sleeve                   1 short piece
+18. Clear UV-resistant 2K lacquer        1 can, for the nylon rim
+19. Tef-Gel or lanolin grease            1 small tube
+20. Silica gel sachet, small and thin    1
+
+
+IF YOU DON'T WANT TO WAIT FOR RS
+Use these instead of items 3 and 4.
+
+A. M12 5-pin male panel connector, Phoenix Contact 1671111
+   Supplier:  Farnell, order code 2402317
+   Price:     £24.47 ex VAT
+   URL:       https://uk.farnell.com/phoenix-contact/sacc-e-m12ms-5con-pg9-0-5/sensor-actuator-plug-m12-5pos/dp/2402317
+   Note:      Also needs a PG9 nut, Phoenix Contact 1504084.
+              Wire colours may differ, so go by pin number.
+
+B. M12 x 1.5 breather, WISKA VentPLUG
+   Supplier:  CPC (cpc.farnell.com), order code EN85885
+   Price:     £2.25 ex VAT
+   Note:      Also needs an M12 x 1.5 nut.
