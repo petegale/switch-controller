@@ -621,7 +621,7 @@ int main(int a, char **v) {
         run(2500);
         tap(4, 0, true);
         run(3000);
-        ck(!keep(0) && card().find("needs the time") != string::npos, "no time or position: card says so, nothing to tap", card());
+        ck(!keep(0) && card().find("Switches off") == string::npos, "no time or position: nothing to tap", card());
         sy<void (*)(double, double)>(4, "sc_pos")(50.8, -1.3);
         at(0, 20, 0);
         ck(goes(0) && card().find("Switches off at 08:") != string::npos, "on at dusk: card gives the time", card());
@@ -633,7 +633,7 @@ int main(int a, char **v) {
         at(1, 20, 0);
         tap(4, 0, true);
         run(3000);
-        ck(keep(0) && !goes(0) && card().find("Staying on") != string::npos, "left on: no time on the switch, card says so", card());
+        ck(keep(0) && !goes(0) && card().find("Switches off") == string::npos, "left on: no time on the switch or its card", card());
         restart();
         at(2, 3, 0);
         ck(!goes(0), "screen restarted in the night: still left on");

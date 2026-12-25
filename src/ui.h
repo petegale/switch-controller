@@ -84,7 +84,7 @@ const char *setup_home_wifi();   // your Wi-Fi's name if the page is served on i
 struct CircuitDetail {
     char state[64];    // "On for 5 min", "Lost power 3 min ago"
     bool problem;      // show the state in red, and where the circuit is
-    char text[200];    // what to check, or when it switches off
+    char text[160];    // what to check, or when it switches off
     char where[32];    // "Unit 2, channel 3"
 };
 void circuit_detail(int circuit, CircuitDetail &d);

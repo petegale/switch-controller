@@ -78,8 +78,9 @@ static bool sun_off_at(uint32_t d, uint32_t &off, uint32_t &sunset) {
     return true;
 }
 
-bool sun_kept(int circuit) {
-    if (circuit < 0 || circuit >= cfg.n || !cfg.c[circuit].sun_off) return false;
+// "Leave it on" was tapped, and it's still on
+static bool sun_kept(int circuit) {
+    if (!cfg.c[circuit].sun_off) return false;
     const SunSaved *t = sun_find(circuit);
     return t && t->keep;
 }
