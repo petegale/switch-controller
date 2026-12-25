@@ -3,7 +3,7 @@
 /*******************************************************************************
  * Size: 24 px
  * Bpp: 4
- * Opts: --no-compress --no-prefilter --bpp 4 --size 24 --format lvgl --lv-include lvgl.h --font ../preview/lvgl/scripts/built_in_font/Montserrat-Medium.ttf -r 0x20-0x7E --font ../preview/lvgl/scripts/built_in_font/FontAwesome5-Solid+Brands+Regular.woff -r 0xF0EB=>0x1F4A1 -o /home/claude/kelpie-switch-panel/src/panel_font_24.c
+ * Opts: --no-compress --no-prefilter --bpp 4 --size 24 --format lvgl --lv-include lvgl.h --font ../preview/lvgl/scripts/built_in_font/Montserrat-Medium.ttf -r 0x20-0x7E --font ../preview/lvgl/scripts/built_in_font/FontAwesome5-Solid+Brands+Regular.woff -r 0xF0EB=>0x1F4A1 -o src/panel_font_24.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE
