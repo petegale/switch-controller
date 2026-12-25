@@ -14,7 +14,7 @@ static int px(int v) { return (v * H + 240) / 480; }
 
 // Page colours, from the switch panel's palette
 static bool night = false;
-static uint32_t c_bg, c_card, c_panel, c_line, c_text, c_label, c_on, c_on_text, c_alert;
+static uint32_t c_bg, c_card, c_panel, c_line, c_text, c_label, c_on, c_alert, c_alarm_text, c_trough, c_rate_line;
 
 // ===================================================================== pages
 
@@ -40,8 +40,9 @@ void pages_init(const lv_font_t *small, const lv_font_t *heading, const lv_font_
 static void restyle();
 
 void pages_palette(bool n, uint32_t bg, uint32_t card, uint32_t panel, uint32_t line, uint32_t text,
-                   uint32_t label, uint32_t on, uint32_t on_text, uint32_t alert) {
-    night = n; c_bg = bg; c_card = card; c_panel = panel; c_line = line; c_on_text = on_text; c_text = text; c_label = label; c_on = on; c_alert = alert;
+                   uint32_t label, uint32_t accent, uint32_t alert,
+                   uint32_t alarm_text, uint32_t trough, uint32_t rate) {
+    night = n; c_bg = bg; c_card = card; c_panel = panel; c_line = line; c_alarm_text = alarm_text; c_trough = trough; c_rate_line = rate; c_text = text; c_label = label; c_on = accent; c_alert = alert;
     restyle();
 }
 
@@ -283,9 +284,9 @@ static void restyle() {
             lv_obj_set_style_text_color(t.st.sub, lv_color_hex(c_label), 0);
         }
         lv_obj_set_style_bg_color(b_left, lv_color_hex(c_panel), 0);
-        lv_obj_set_style_bg_color(b_bar, lv_color_hex(c_bg), 0);
+        lv_obj_set_style_bg_color(b_bar, lv_color_hex(c_trough), 0);
         lv_obj_set_style_bg_color(b_alarm, lv_color_hex(c_alert), 0);
-        lv_obj_set_style_text_color(b_alarm_lbl, lv_color_hex(c_on_text), 0);
+        lv_obj_set_style_text_color(b_alarm_lbl, lv_color_hex(c_alarm_text), 0);
     }
     if (batt_msg) lv_obj_set_style_text_color(batt_msg, lv_color_hex(c_label), 0);
     if (tanks_msg) lv_obj_set_style_text_color(tanks_msg, lv_color_hex(c_label), 0);
@@ -472,7 +473,7 @@ static uint32_t C_BG, C_PANEL, C_BORDER, C_TEXT, C_DIM, C_FILL, C_WARN;
 static void chart_colours() {
     C_BG = c_bg; C_PANEL = c_card; C_BORDER = c_line; C_DIM = c_label; C_FILL = c_on;
     C_TEXT = c_text;
-    C_WARN = night ? 0xFF8A70 : 0x6FD3C4;   // the rate line: apart from the columns
+    C_WARN = c_rate_line;   // the rate line: apart from the columns
 }
 
 static const int MAXC = 30;

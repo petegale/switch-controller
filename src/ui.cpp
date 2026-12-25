@@ -65,8 +65,38 @@ static const lv_font_t *f_name;   // the size in use: F->name, or F->name_s if t
 struct Palette {
     uint32_t bg, wave, card, off, line, off_text, on, on_text, accent, label, fault, fault_text, fault_border, warn, knob;
     uint8_t wave_strength;
+    uint32_t on_line, slider, trough, rate, alarm_text, stripe;
+    uint8_t stripe_strength;
 };
-static const Palette DAY = {
+// Light, the default: grey switches on white. On and Fault are tints with dark text, so each
+// has a strong edge too: the tints alone are close to the grey, and to each other for
+// someone with red-green colour blindness.
+static const Palette LIGHT = {
+    0xFFFFFF,   // background
+    0x7F8A90,   // wave lines on it, faint (see wave_strength)
+    0xFFFFFF,   // pop-up cards
+    0xECEDEE,   // switch off
+    0xA3A9AC,   // thin outline round switches that are off, tiles and cards
+    0x14181A,   // dark text, the same everywhere
+    0x93DDA3,   // switch on and ticks: a green tint
+    0x14181A,   // text on an on switch
+    0xDD8516,   // battery bar and graphs: a deeper amber than on the dark screen
+    0x545B5F,   // quieter text: captions on cards and pages
+    0xF7B0AB,   // switch in fault: a red tint
+    0x14181A,   // text on a fault
+    0xC4302B,   // fault outline and red alerts
+    0xA04E00,   // orange alerts
+    0x3A4246,   // slider and toggle knobs
+    60,
+    0x1B7F38,   // edge of an on switch, and sliders: a deep green
+    0xC6CACC,   // slider and toggle tracks
+    0xC6CACC,   // the empty part of the battery bar
+    0x0B6F8F,   // rate line on the charts: apart from the columns
+    0xFFFFFF,   // text on the battery alarm
+    0xC4302B,   // stripes over a fault
+    56,         // and how much they show, 0-255
+};
+static const Palette DARK = {
     0x070F0E,   // background
     0x7FB5AD,   // wave lines on it, faint (see wave_strength)
     0x101C1A,   // pop-up cards: darker than their buttons, which are the "off" colour
@@ -83,27 +113,41 @@ static const Palette DAY = {
     0xFFB45C,   // orange alerts: the same amber
     0xE6EEEB,   // slider and toggle knobs
     33,
+    0x22903E,   // no edge on an on switch: the same green
+    0x1E312F,
+    0x070F0E,
+    0x6FD3C4,
+    0x000000,
+    0x000000,
+    60,
 };
 // Night: all red, to keep night vision. On, Off and Fault differ in brightness and
 // pattern too, not just shade, so they can be told apart at a glance and with red-green
-// colour blindness (checked: On/Off 3:1; Fault has stripes and a bright outline).
+// colour blindness (checked: On/Off 3.5:1; Fault has stripes and a bright outline).
 static const Palette NIGHT = {
     0x000000,
     0xB03A30,   // waves
     0x0A0202,   // cards
-    0x140404,   // off
-    0x3A0C0C,   // outline
-    0xB03A30,   // text on off
-    0xB4231A,   // on: clearly brighter than off
+    0x1A0606,   // off
+    0x641A18,   // outline
+    0xC84236,   // text on off
+    0xC82A1E,   // on: clearly brighter than off
     0x000000,   // text on on
-    0xB4231A,
-    0x7A2020,
+    0xC82A1E,
+    0xA0332A,   // quieter text
     0x4A0B08,   // fault: darker than on, with bright stripes
     0xFF8A70,
     0xFF3020,
-    0xE0402A,   // orange alerts: between a red alert and the text, in brightness
-    0xC03A30,
+    0xE84A30,   // orange alerts: between a red alert and the text, in brightness
+    0xE85A48,
     38,
+    0xC82A1E,
+    0x3A0E0C,   // slider and toggle tracks, and the empty part of the battery bar
+    0x3A0E0C,
+    0xFF8A70,
+    0x000000,
+    0xFF3020,
+    70,
 };
 
 // ---------- spacing ----------
@@ -159,7 +203,7 @@ static lv_obj_t *dots[3];              // page dots in the header bar
 static const int N_PAGES = 3;
 static lv_obj_t *detail_card = nullptr;     // press-and-hold detail card, when open
 static int brightness = 100;
-static bool night = false;
+static ScreenMode mode = MODE_LIGHT;
 
 static lv_obj_t *dimmer = nullptr;     // dark overlay for brightness
 static lv_obj_t *settings = nullptr;   // settings panel (with backdrop), when open
@@ -167,20 +211,19 @@ static lv_obj_t *setup_panel = nullptr;      // setup panel, when open
 static lv_obj_t *setup_body = nullptr;       // what's under its title: the codes, or "keep this open"
 static lv_obj_t *confirm = nullptr;    // "Turn X on?" dialog, when open
 
-// Shared styles, so night mode can recolour everything at once
+// Shared styles, so a change of mode can recolour everything at once
 static lv_style_t st_screen, st_bar, st_dot, st_edge, st_btn, st_btn_on, st_btn_fault, st_btn_offfault, st_tag_fault, st_tag_warn, st_label, st_card,
                   st_slider_main, st_slider_ind, st_knob;
 
 // ---------- palette ----------
 
-// Diagonal stripes over a fault at night, when everything is red. By day a fault is
-// plain red, and the word FAULT is the cue that doesn't depend on seeing red.
+// Diagonal stripes over a fault: with the word FAULT, a cue that doesn't depend on seeing red.
 static const int STRIPE = 16;   // tile size; the stripes repeat seamlessly across tiles
 static uint8_t stripe_px[STRIPE * STRIPE * 4];
 static lv_image_dsc_t stripes;
 
-static void make_stripes() {
-    const uint8_t r = 0xFF, g = 0x30, b = 0x20, a = 70;
+static void make_stripes(uint32_t colour, uint8_t a) {
+    const uint8_t r = colour >> 16, g = colour >> 8, b = colour;
     for (int y = 0; y < STRIPE; y++) {
         for (int x = 0; x < STRIPE; x++) {
             uint8_t *p = &stripe_px[(y * STRIPE + x) * 4];   // B, G, R, A
@@ -199,10 +242,33 @@ static void make_stripes() {
     stripes.data = stripe_px;
 }
 
+// Just inside the edge: LVGL doesn't round a tiled picture's corners, so they'd show outside the button's
+static void draw_stripes(lv_event_t *e) {
+    lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
+    if (!lv_obj_has_state(btn, LV_STATE_USER_1)) return;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_opa = LV_OPA_TRANSP;
+    d.bg_image_src = &stripes;
+    d.bg_image_tiled = true;
+    lv_area_t a;
+    lv_obj_get_coords(btn, &a);
+    lv_area_increase(&a, -px(3), -px(3));
+    // The last tiles would run past the right and bottom, so clip them
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t was = layer->_clip_area, clip;
+    if (!lv_area_intersect(&clip, &was, &a)) return;
+    layer->_clip_area = clip;
+    lv_draw_rect(layer, &d, &a);
+    layer->_clip_area = was;
+}
+
 static void sync_bulb(lv_obj_t *btn);
 
 static void apply_palette() {
-    const Palette &p = night ? NIGHT : DAY;
+    const bool night = mode == MODE_NIGHT;
+    const Palette &p = night ? NIGHT : mode == MODE_DARK ? DARK : LIGHT;
+    const bool edge = mode != MODE_DARK;   // round a fault: on the dark screen its solid red is enough
     const lv_image_dsc_t *waves = waves_draw(W, H, p.bg, p.wave, p.wave_strength);
     if (waves) lv_image_cache_drop(waves);
     lv_style_set_bg_image_src(&st_screen, waves);
@@ -214,14 +280,17 @@ static void apply_palette() {
     lv_style_set_border_color(&st_btn, lv_color_hex(p.line));
     lv_style_set_text_color(&st_btn, lv_color_hex(p.off_text));
     lv_style_set_bg_color(&st_btn_on, lv_color_hex(p.on));
-    lv_style_set_border_color(&st_btn_on, lv_color_hex(p.on));
+    lv_style_set_border_color(&st_btn_on, lv_color_hex(p.on_line));
+    lv_style_set_outline_color(&st_btn_on, lv_color_hex(p.on_line));
+    lv_style_set_outline_width(&st_btn_on, p.on_line != p.on ? px(2) : 0);
     lv_style_set_text_color(&st_btn_on, lv_color_hex(p.on_text));
     lv_style_set_bg_color(&st_btn_fault, lv_color_hex(p.fault));
     lv_style_set_text_color(&st_btn_fault, lv_color_hex(p.fault_text));
-    lv_style_set_border_color(&st_btn_fault, lv_color_hex(p.fault));
+    lv_style_set_border_color(&st_btn_fault, lv_color_hex(edge ? p.fault_border : p.fault));
     lv_style_set_outline_color(&st_btn_fault, lv_color_hex(p.fault_border));
-    lv_style_set_bg_image_opa(&st_btn_fault, night ? LV_OPA_COVER : LV_OPA_TRANSP);
-    lv_style_set_outline_width(&st_btn_fault, night ? px(3) : 0);
+    make_stripes(p.stripe, p.stripe_strength);
+    lv_image_cache_drop(&stripes);
+    lv_style_set_outline_width(&st_btn_fault, edge ? px(3) : 0);
     lv_style_set_outline_color(&st_btn_offfault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_tag_fault, lv_color_hex(p.fault_border));
     lv_style_set_text_color(&st_tag_warn, lv_color_hex(p.warn));
@@ -229,10 +298,11 @@ static void apply_palette() {
     lv_style_set_bg_color(&st_card, lv_color_hex(p.card));
     lv_style_set_border_color(&st_card, lv_color_hex(p.line));
     lv_style_set_text_color(&st_card, lv_color_hex(p.off_text));
-    lv_style_set_bg_color(&st_slider_main, lv_color_hex(p.off));
-    lv_style_set_bg_color(&st_slider_ind, lv_color_hex(p.on));
+    lv_style_set_bg_color(&st_slider_main, lv_color_hex(p.slider));
+    lv_style_set_bg_color(&st_slider_ind, lv_color_hex(p.on_line));
     lv_style_set_bg_color(&st_knob, lv_color_hex(p.knob));
-    pages_palette(night, p.bg, p.card, p.off, p.line, p.off_text, p.label, p.accent, p.on_text, p.fault_border);
+    pages_palette(night, p.bg, p.card, p.off, p.line, p.off_text, p.label, p.accent, p.fault_border,
+                  p.alarm_text, p.trough, p.rate);
     lv_obj_report_style_change(NULL);
     for (lv_obj_t *b : btns) if (b) sync_bulb(b);
 }
@@ -260,14 +330,11 @@ static void init_styles() {
     lv_style_set_border_width(&st_btn, 1);
     lv_style_set_shadow_width(&st_btn, 0);
 
-    lv_style_init(&st_btn_on);
-
     // Outlines drawn just inside the edge, as a thicker border would move the name
+    lv_style_init(&st_btn_on);
+    lv_style_set_outline_pad(&st_btn_on, -px(2));
     lv_style_init(&st_btn_fault);
     lv_style_set_outline_pad(&st_btn_fault, -px(3));
-    make_stripes();
-    lv_style_set_bg_image_src(&st_btn_fault, &stripes);
-    lv_style_set_bg_image_tiled(&st_btn_fault, true);
 
     lv_style_init(&st_btn_offfault);   // off, but faulted last time it was on: red outline
     lv_style_set_outline_width(&st_btn_offfault, px(3));
@@ -584,6 +651,7 @@ static void add_switch(lv_obj_t *scr, int idx, int x, int y, int w, int h, bool 
     lv_obj_add_style(btn, &st_btn, 0);
     lv_obj_add_style(btn, &st_btn_on, LV_STATE_CHECKED);
     lv_obj_add_style(btn, &st_btn_fault, LV_STATE_USER_1);
+    lv_obj_add_event_cb(btn, draw_stripes, LV_EVENT_DRAW_MAIN_END, NULL);
     lv_obj_add_style(btn, &st_btn_offfault, LV_STATE_USER_2);
     lv_obj_add_style(btn, &st_btn_offfault, LV_STATE_USER_3);   // unit or channel missing: not LV_STATE_DISABLED, so press and hold still works
     static lv_color_filter_dsc_t darker;   // pressed: darker, not see-through
@@ -809,14 +877,22 @@ static void brightness_event(lv_event_t *e) {
     lv_obj_t *slider = (lv_obj_t *)lv_event_get_target(e);
     brightness = lv_slider_get_value(slider);
     apply_brightness();
-    if (lv_event_get_code(e) == LV_EVENT_RELEASED) on_settings_changed(brightness, night);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) on_settings_changed(brightness, mode);
 }
 
-static void night_event(lv_event_t *e) {
-    lv_obj_t *sw = (lv_obj_t *)lv_event_get_target(e);
-    night = lv_obj_has_state(sw, LV_STATE_CHECKED);
+static lv_obj_t *mode_btns[3];
+
+static void show_mode() {
+    for (int i = 0; i < 3; i++) lv_obj_set_state(mode_btns[i], LV_STATE_CHECKED, i == mode);
+}
+
+static void mode_event(lv_event_t *e) {
+    ScreenMode m = (ScreenMode)(intptr_t)lv_event_get_user_data(e);
+    if (m == mode) return;
+    mode = m;
+    show_mode();
     apply_palette();
-    on_settings_changed(brightness, night);
+    on_settings_changed(brightness, mode);
 }
 
 static lv_obj_t *settings_row(lv_obj_t *card, const char *text) {
@@ -865,20 +941,32 @@ void ui_open_settings() {
     lv_obj_add_event_cb(slider, brightness_event, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(slider, brightness_event, LV_EVENT_RELEASED, NULL);
 
-    // Night mode
-    row = settings_row(card, "Night mode");
-    lv_obj_t *sw = lv_switch_create(row);
-    lv_obj_remove_style_all(sw);   // LVGL's own style fades to the colour it had before night mode changed it
-    lv_obj_add_style(sw, &st_slider_main, LV_PART_MAIN);
-    lv_obj_add_style(sw, &st_slider_ind, (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
-    lv_obj_add_style(sw, &st_knob, LV_PART_KNOB);
-    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(sw, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(sw, -px(4), LV_PART_KNOB);
-    lv_obj_set_size(sw, px(96), px(48));
-    if (night) lv_obj_add_state(sw, LV_STATE_CHECKED);
-    lv_obj_add_event_cb(sw, night_event, LV_EVENT_VALUE_CHANGED, NULL);
+    // Light, dark or night: one rounded control, with the one in use lit
+    lv_obj_t *modes = lv_obj_create(card);
+    lv_obj_remove_style_all(modes);
+    lv_obj_add_style(modes, &st_btn, 0);
+    lv_obj_set_style_radius(modes, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_all(modes, px(4), 0);
+    lv_obj_set_size(modes, LV_PCT(100), px(60));
+    lv_obj_set_flex_flow(modes, LV_FLEX_FLOW_ROW);
+    lv_obj_remove_flag(modes, LV_OBJ_FLAG_SCROLLABLE);
+    static const char *MODES[] = { "Light", "Dark", "Night" };   // as in ScreenMode
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *m = mode_btns[i] = lv_button_create(modes);
+        lv_obj_remove_style_all(m);
+        lv_obj_add_style(m, &st_btn_on, LV_STATE_CHECKED);
+        lv_obj_set_style_bg_opa(m, LV_OPA_COVER, LV_STATE_CHECKED);
+        lv_obj_set_style_radius(m, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_text_opa(m, LV_OPA_60, LV_STATE_PRESSED);
+        lv_obj_set_height(m, LV_PCT(100));
+        lv_obj_set_flex_grow(m, 1);
+        lv_obj_t *l = lv_label_create(m);
+        lv_label_set_text(l, MODES[i]);
+        lv_obj_set_style_text_font(l, F->text, 0);
+        lv_obj_center(l);
+        lv_obj_add_event_cb(m, mode_event, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    show_mode();
 
     // Circuits, battery monitor, Wi-Fi, title and backup, all on the setup page
     lv_obj_t *b = card_button(card, SETUP_TEXT, LV_PCT(100), [](lv_event_t *) { close_settings(); open_setup(); }, NULL);
@@ -1368,9 +1456,9 @@ void ui_tick() {
 
 lv_obj_t *ui_main_screen() { return main_scr; }
 
-void ui_create(int saved_brightness, bool saved_night) {
+void ui_create(int saved_brightness, ScreenMode saved_mode) {
     brightness = LV_CLAMP(MIN_BRIGHTNESS, saved_brightness, 100);
-    night = saved_night;
+    mode = saved_mode;
 
     // Size everything for the screen we're on
     W = lv_display_get_horizontal_resolution(NULL);

@@ -11,7 +11,7 @@ LogOut Log;
 size_t LogOut::write(uint8_t) { return 1; }
 size_t LogOut::write(const uint8_t *, size_t n) { return n; }
 void lv_timer_handler() {}
-void ui_create(int, bool) {}
+void ui_create(int, ScreenMode) {}
 void ui_rebuild() {}
 void ui_set_state(int i, CircuitState s) { host_ui(DEV, i, s); }
 void ui_set_alerts(const AlertInfo *a, int n, const char *w) {

@@ -38,7 +38,7 @@ static const int PIN_CAN_RX = 16;
 static const uint32_t SCREEN_SLEEP_MS = 10UL * 60 * 1000;
 
 tNMEA2000_twai NMEA2000(PIN_CAN_TX, PIN_CAN_RX);
-Preferences prefs;   // brightness, night mode, N2K address and Wi-Fi password, kept across restarts
+Preferences prefs;   // brightness, colours, N2K address and Wi-Fi password, kept across restarts
 
 static const unsigned long TransmitMessages[] = { 127502L, PGN_SETTINGS, 0 };
 static const unsigned long ReceiveMessages[]  = { 127501L, PGN_SETTINGS, 127505L, 126992L, 129025L, 129029L, 0 };
@@ -357,10 +357,17 @@ bool panel_set_sensing(int unit, int mask, char *err, size_t errlen) {
 
 // ---------- settings ----------
 
-void on_settings_changed(int brightness, bool night) {
+void on_settings_changed(int brightness, ScreenMode mode) {
+    static const char *NAMES[] = { "light", "dark", "night" };
     prefs.putInt("brightness", brightness);
-    prefs.putBool("night", night);
-    Log.printf("Settings saved: brightness %d%%, night mode %s\n", brightness, night ? "on" : "off");
+    prefs.putInt("mode", mode);
+    Log.printf("Settings saved: brightness %d%%, %s mode\n", brightness, NAMES[mode]);
+}
+
+// Up to 0.4.0 only night mode was saved, as "night"
+static ScreenMode saved_mode() {
+    int m = prefs.getInt("mode", prefs.getBool("night", false) ? MODE_NIGHT : MODE_LIGHT);
+    return m == MODE_DARK || m == MODE_NIGHT ? (ScreenMode)m : MODE_LIGHT;
 }
 
 // Restart if loop() stops running for 15 s. Crashes already restart; this catches hangs,
@@ -380,7 +387,7 @@ void setup() {
     prefs.begin("panel", false);
     config_load();
     board_init();
-    ui_create(prefs.getInt("brightness", 100), prefs.getBool("night", false));
+    ui_create(prefs.getInt("brightness", 100), saved_mode());
     web_init(prefs);
     net_begin(prefs);
     n2k_begin();
