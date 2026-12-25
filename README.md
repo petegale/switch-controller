@@ -1,5 +1,7 @@
 # NMEA 2000 switch controller
 
+[![Build and test](https://github.com/petegale/switch-controller/actions/workflows/check.yml/badge.svg)](https://github.com/petegale/switch-controller/actions/workflows/check.yml)
+
 Touchscreen switch panel for two Waveshare boards:
 - **ESP32-S3-Touch-LCD-5B**: 1024 x 600 (default)
 - **ESP32-S3-Touch-LCD-4.3B**: 800 x 480
@@ -129,6 +131,8 @@ Telnet isn't encrypted, so anyone on the same network could see its password and
 
 ### Tests
 `test/run.sh` runs the firmware of the touchscreen and the switch units together on a computer, on a pretend NMEA 2000 network with pretend relays and fuses. It checks taps, rules, timers, faults, alerts and lost messages in about 10 seconds. It works on a Mac and on Linux, with zsh and clang. It needs one build of `lcd_5b` first (for the libraries) and the [switch unit's project](https://github.com/petegale/switch-bank-waveshare) next to this one.
+
+GitHub builds both screens' firmware and runs the tests, on Linux and on a Mac, every time something is pushed to `main`.
 
 ## Spacing and sizes
 Margins and gaps are set at the top of `src/ui.cpp`, in pixels for the 800 x 480 screen.

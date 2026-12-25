@@ -924,6 +924,136 @@ int main(int a, char **v) {
         run(12000);
         ck(hasLog("No other device is switch unit 1 now") == 1, "one gone: the other says so");
     }
+    if (t == "clash") {
+        up();
+        apply(4, L("").c_str());
+        run(2500);
+        tap(4, 5, true);
+        run(1000);
+        start(2, true);
+        run(6000);
+        ck(st(4, 0) == 5, "two units with one ID: clash shown", SN[st(4, 0)]);
+        cmds.clear();
+        for (int k = 0; k < 10; k++) {
+            tap(4, k % 4, true);
+            run(2000);
+        }
+        int on = 0;
+        for (int c = 0; c < 8; c++) on += live(0, c) + live(2, c);
+        ck(cmds.empty() && !on, "tapped 10 times: nothing sent, neither unit switches",
+           to_string(cmds.size()) + " sent, " + to_string(on) + " on");
+        tap(4, 5, false);
+        run(1000);
+        ck(!live(1, 1) && st(4, 5) == 0, "the other unit still switches", SN[st(4, 5)]);
+        D[2].on = false;
+        run(16000);
+        ck(!live(0, 0) && !live(0, 1), "one gone: no earlier tap comes through");
+        tap(4, 0, true);
+        run(1000);
+        ck(live(0, 0) && st(4, 0) == 1, "and it switches again", SN[st(4, 0)]);
+    }
+    if (t == "chtest") {
+        up();
+        string j = "{\"title\":\"K\",\"circuits\":[{\"name\":\"A\",\"unit\":1,\"ch\":1,\"off\":[\"2.1\"],\"with\":[\"1.2\"]},"
+                   "{\"name\":\"C\",\"unit\":1,\"ch\":2},{\"name\":\"B\",\"unit\":2,\"ch\":1},"
+                   "{\"name\":\"Ask\",\"unit\":2,\"ch\":2,\"confirm\":true}]}";
+        apply(4, j.c_str());
+        run(2500);
+        tap(4, 2, true);
+        run(2000);
+        auto test = [&](int u, int c) { return sy<bool (*)(int, int)>(4, "sc_test")(u, c); };
+        // Starts a test and times how long the output is live
+        auto timed = [&] {
+            uint32_t t0 = T;
+            while (!live(0, 0) && T - t0 < 1000) run(1);
+            t0 = T;
+            while (live(0, 0) && T - t0 < 20000) run(1);
+            return T - t0;
+        };
+        bool ok = test(1, 1);
+        run(1500);
+        ck(ok && live(0, 0), "channel test: comes on");
+        ck(live(1, 0) && !live(0, 1), "without running its rules");
+        ck(!test(1, 2), "a second test at once: refused");
+        uint32_t ms = 1500 + timed();
+        ck(!live(0, 0) && ms > 2800 && ms < 4000, "goes off after 3 seconds", to_string(ms) + " ms");
+        run(12000);
+        ck(live(1, 0) && !live(0, 1), "nor any rules when it goes off");
+        int lost = 0;
+        drop = [&](int k, const Fr &f) { return k == 0 && pgnOf(f.id) == 127502 && live(0, 0) && lost++ < 2; };
+        ok = test(1, 1);
+        ms = timed();
+        drop = nullptr;
+        ck(ok && !live(0, 0) && lost >= 2 && ms < 9000, "first two offs lost: still goes off", to_string(ms) + " ms");
+        run(12000);
+        ck(!test(2, 1) && live(1, 0), "already on: refused, and left on");
+        ck(!test(2, 2) && !test(1, 20) && !test(7, 1), "refused: asks first, no such channel, no such unit");
+        run(1000);
+        ck(!live(1, 1), "and nothing switched");
+        tap(4, 0, true);
+        run(4000);
+        ck(live(0, 0) && live(0, 1) && !live(1, 0), "its rules run again after a test");
+    }
+    if (t == "sense") {
+        auto sense = [&](int u, int m) { return sy<bool (*)(int, int)>(4, "sc_sense")(u, m); };
+        up();
+        apply(4, L("").c_str());
+        run(2500);
+        D[0].fuse[0] = D[0].fuse[1] = D[1].fuse[0] = false;
+        for (int i : {0, 1, 4}) tap(4, i, true);
+        run(3000);
+        ck(st(4, 0) == 2 && st(4, 1) == 2 && st(4, 4) == 2, "three blown fuses: three faults");
+        ck(sense(1, 0xFE), "sensing off for one channel: sent");
+        run(3000);
+        ck(st(4, 0) == 1, "that one shows what its relay does", SN[st(4, 0)]);
+        ck(st(4, 1) == 2 && st(4, 4) == 2, "other channel and other unit still sensed");
+        power(0, false);
+        run(1000);
+        power(0, true);
+        run(4000);
+        ck(st(4, 0) == 1 && st(4, 1) == 2, "kept after a power cut", SN[st(4, 0)]);
+        sense(1, 0xFF);
+        run(3000);
+        ck(st(4, 0) == 2, "sensing back on: fault again", SN[st(4, 0)]);
+        ck(!sense(7, 0) && !sense(1, 256), "refused: no such unit, bad value");
+    }
+    if (t == "supply") {
+        char b[300];
+        auto why = [&](int i) {
+            sy<void (*)(int, char *, int)>(4, "sc_detail")(i, b, 300);
+            return string(b);
+        };
+        up();
+        apply(4, L("").c_str());
+        run(2500);
+        for (int i : {0, 1, 2, 5}) tap(4, i, true);
+        run(3000);
+        for (int c = 0; c < 8; c++) D[0].fuse[c] = false;
+        run(3000);
+        int right = 0;
+        for (int i = 0; i < 3; i++) right += st(4, i) == 2 && why(i).find("Several circuits lost power") != string::npos;
+        ck(right == 3, "supply to the fuses lost: all three say so", why(0));
+        ck(st(4, 3) == 0 && st(4, 5) == 1, "a circuit that's off, and the other unit: not affected");
+        for (int c = 0; c < 8; c++) D[0].fuse[c] = true;
+        run(3000);
+        ck(st(4, 0) == 1 && st(4, 1) == 1 && st(4, 2) == 1, "supply back: all on");
+        D[0].fuse[0] = false;
+        run(3000);
+        ck(st(4, 0) == 2 && why(0).find("Lost power") != string::npos, "one goes: its own fuse, not the supply", why(0));
+        run(2000);
+        D[0].fuse[1] = false;
+        run(3000);
+        ck(st(4, 1) == 2 && why(1).find("Lost power") != string::npos && why(0).find("Lost power") != string::npos,
+           "another goes later: its own fuse too", why(1));
+        tap(4, 3, true);
+        run(1000);
+        tap(4, 3, false);
+        run(1000);
+        D[0].fuse[3] = false;
+        tap(4, 3, true);
+        run(3000);
+        ck(st(4, 3) == 2 && why(3).find("No power when switched on") != string::npos, "never came on: no output", why(3));
+    }
     if (t == "wrap") {
         T = 0xFFFFFFFFu - 20000;
         up();

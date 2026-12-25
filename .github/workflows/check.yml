@@ -1,0 +1,65 @@
+# Builds the firmware for both screens, then runs test/run.sh on Linux and on a Mac.
+name: Build and test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [lcd_5b, lcd_43b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: pip install platformio==6.2.0
+      - run: pio run -e ${{ matrix.env }}
+      # The tests need the libraries that the build downloaded
+      - if: matrix.env == 'lcd_5b'
+        uses: actions/upload-artifact@v7
+        with:
+          name: libraries
+          path: |
+            .pio/libdeps/lcd_5b/NMEA2000-library/src
+            .pio/libdeps/lcd_5b/ArduinoJson/src
+            .pio/libdeps/lcd_5b/lvgl/src
+            .pio/libdeps/lcd_5b/lvgl/*.h
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    needs: build
+    # Also when only the 4.3" build failed: the tests don't need it
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: switch-controller
+      - uses: actions/checkout@v7
+        with:
+          repository: petegale/switch-bank-waveshare
+          path: switch-bank-waveshare
+      - uses: actions/download-artifact@v8
+        with:
+          name: libraries
+          path: switch-controller/.pio/libdeps/lcd_5b
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh clang
+      - run: switch-controller/test/run.sh
