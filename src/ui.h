@@ -20,6 +20,9 @@ enum ScreenMode { MODE_LIGHT, MODE_DARK, MODE_NIGHT };   // night: all red, to k
 // Build the switch panel from the layout in cfg, with saved settings (brightness 20-100 %).
 void ui_create(int brightness, ScreenMode mode);
 
+// Change the colours. False if it can't just now (a chart is open, or a page is being swiped): try again.
+bool ui_set_mode(ScreenMode mode);
+
 // Rebuild the switches after the layout changes. Every circuit starts as CS_OFF:
 // call ui_set_state for each afterwards.
 void ui_rebuild();
@@ -63,7 +66,7 @@ void on_alerts_dismissed();
 // Someone tapped a switch (after confirming, if the circuit asks for it).
 void on_switch(int circuit, bool on);
 
-// Brightness or the colours changed, so main.cpp can save them.
+// Someone changed the brightness or the colours, so main.cpp can save them.
 void on_settings_changed(int brightness, ScreenMode mode);
 
 // The circuit setup panel opened or closed: turn Wi-Fi on or off.

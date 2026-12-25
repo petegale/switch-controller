@@ -687,6 +687,89 @@ int main(int a, char **v) {
         run(3000);
         ck(goes(0), "then on: back to normal");
     }
+    if (t == "night") {   // night mode by itself. 21 December, Solent: sunset 16:03, sunrise 08:05
+        const uint32_t day = 1797897600u;
+        const int LI = 0, DA = 1, NI = 2;
+        auto at = [&](int d, int h, int m) { epoch0 = day + d * 86400 + h * 3600 + m * 60 - T / 1000; run(2000); };
+        auto mode = [&] { return sy<int (*)()>(4, "sc_mode")(); };
+        auto pick = [&](int m) { sy<void (*)(int)>(4, "sc_pick")(m); };
+        auto pos = [&](double a, double o) { sy<void (*)(double, double)>(4, "sc_pos")(a, o); run(1500); };
+        auto is = [&](int m, const char *what) { ck(mode() == m, what, to_string(mode())); };
+        auto off = [&] { D[4].on = false; run(500); };
+        auto on = [&] { start(4, false); };   // no run: the colours it starts in
+        up();
+        is(LI, "no time or position: stays Light");
+        at(0, 12, 0);
+        pos(50.8, -1.3);
+        is(LI, "noon: Light");
+        at(0, 16, 20);
+        is(LI, "just after sunset: still Light");
+        at(0, 16, 45);
+        is(NI, "dark: Night by itself");
+        at(1, 7, 50);
+        is(NI, "before sunrise: still Night");
+        at(1, 8, 15);
+        is(LI, "sun up: Light again");
+        pick(DA);
+        at(1, 17, 0);
+        is(NI, "from Dark: Night");
+        at(2, 9, 0);
+        is(DA, "and back to Dark");
+        at(2, 17, 0);
+        pick(LI);
+        at(2, 23, 0);
+        is(LI, "changed to Light by hand at night: stays");
+        off(); on();
+        is(LI, "through a restart too");
+        pos(51.2, -2.5);
+        is(LI, "and as the boat moves");
+        at(3, 9, 0);
+        is(LI, "still Light after sunrise");
+        at(3, 17, 0);
+        is(NI, "the next evening: Night again");
+        at(4, 12, 0);
+        pick(NI);
+        at(4, 15, 0);
+        is(NI, "Night by hand in the day: stays");
+        at(5, 9, 0);
+        is(LI, "but only until sunrise");
+        off();
+        epoch0 = day + 5 * 86400 + 20 * 3600 - T / 1000;
+        on();
+        is(NI, "turned on in the dark: starts in Night, no white flash");
+        off();
+        epoch0 = day + 9 * 86400 + 12 * 3600 - T / 1000;
+        on();
+        is(LI, "turned on by day, days later: starts in Light");
+        sy<void (*)(int)>(4, "sc_busy")(1);
+        at(9, 17, 0);
+        is(LI, "a chart open at dusk: waits");
+        sy<void (*)(int)>(4, "sc_busy")(0);
+        run(1500);
+        is(NI, "chart closed: Night");
+        at(400, 12, 0);
+        at(10, 12, 0);
+        at(10, 17, 0);
+        is(NI, "a clock that was a year ahead doesn't stop it");
+        at(11, 12, 0);
+        sy<void (*)(bool)>(4, "sc_auto")(false);
+        at(11, 17, 0);
+        is(LI, "turned off on the setup page: stays Light");
+        off(); on();
+        at(12, 20, 0);
+        is(LI, "still off after a restart");
+        sy<void (*)(bool)>(4, "sc_auto")(true);
+        run(1500);
+        is(NI, "turned on again in the dark: Night");
+        at(182, 12, 0);
+        pos(67.5, 15);   // Norway, June
+        at(183, 0, 30);
+        is(LI, "midnight sun: never Night");
+        pos(64.5, -20);   // Iceland: sets about 00:00, up again about 03:00
+        int nights = 0, wrong = 0;
+        for (int h = 0; h < 48; h++) { at(184 + h / 24, h % 24, 0); if (mode() == NI) { nights++; if (h % 24 > 4) wrong++; } }
+        ck(!wrong, "short summer nights: never red by day", to_string(nights) + " h of night in 2 days");
+    }
     if (t == "layout") {
         start(0, true);
         start(1, true);

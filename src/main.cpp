@@ -43,6 +43,7 @@ Preferences prefs;   // brightness, colours, N2K address and Wi-Fi password, kep
 static const unsigned long TransmitMessages[] = { 127502L, PGN_SETTINGS, 0 };
 static const unsigned long ReceiveMessages[]  = { 127501L, PGN_SETTINGS, 127505L, 126992L, 129025L, 129029L, 0 };
 
+static bool autoNight;   // night mode when it gets dark
 bool testMode = false;   // made-up battery, tanks and history; the switch stays on across restarts
 
 // ---------- tanks and time (sent by the sensor hub and the chartplotter) ----------
@@ -172,6 +173,7 @@ void panel_state_json(String &out) {
     w["ip"] = net_ip();
     w["host"] = net_host();
     d["test"] = testMode;
+    d["night"] = autoNight;
     d["clockbatt"] = clockBattBad;
     serializeJson(d, out);
 }
@@ -361,6 +363,7 @@ void on_settings_changed(int brightness, ScreenMode mode) {
     static const char *NAMES[] = { "light", "dark", "night" };
     prefs.putInt("brightness", brightness);
     prefs.putInt("mode", mode);
+    if (mode != MODE_NIGHT) prefs.putInt("day", mode);
     Log.printf("Settings saved: brightness %d%%, %s mode\n", brightness, NAMES[mode]);
 }
 
@@ -368,6 +371,54 @@ void on_settings_changed(int brightness, ScreenMode mode) {
 static ScreenMode saved_mode() {
     int m = prefs.getInt("mode", prefs.getBool("night", false) ? MODE_NIGHT : MODE_LIGHT);
     return m == MODE_DARK || m == MODE_NIGHT ? (ScreenMode)m : MODE_LIGHT;
+}
+
+// Night mode comes on by itself when it gets dark, and at sunrise the screen goes back to Light or
+// Dark, whichever was last chosen. Each happens once, so a choice made by hand lasts until the next.
+struct Turn { uint32_t at; bool dark; };
+static Turn turn;   // the last one acted on
+
+static bool turn_due(Turn &t) {
+    if (!autoNight || !sun_last_turn(t.at, t.dark)) return false;
+    if (turn.at > hist_now()) turn = {};   // the clock was wrong then
+    // The same one can move by a few minutes as the boat does
+    return t.dark == turn.dark ? t.at > turn.at + 12 * 3600 : t.at > turn.at;
+}
+
+static ScreenMode turn_mode(const Turn &t) {
+    return t.dark ? MODE_NIGHT : prefs.getInt("day", MODE_LIGHT) == MODE_DARK ? MODE_DARK : MODE_LIGHT;
+}
+
+static ScreenMode turn_done(const Turn &t) {
+    turn = t;
+    prefs.putBytes("turn", &turn, sizeof(turn));
+    ScreenMode m = turn_mode(t);
+    prefs.putInt("mode", m);
+    Log.println(t.dark ? "It's dark: night mode" : "The sun is up: day colours");
+    return m;
+}
+
+// The mode to start in, so that a screen turned on in the dark never lights up white
+static ScreenMode first_mode() {
+    ScreenMode m = saved_mode();
+    if (!prefs.isKey("day")) prefs.putInt("day", m == MODE_NIGHT ? MODE_LIGHT : m);
+    autoNight = prefs.getBool("autonight", true);
+    if (prefs.getBytesLength("turn") == sizeof(turn)) prefs.getBytes("turn", &turn, sizeof(turn));
+    Turn t;
+    return turn_due(t) ? turn_done(t) : m;
+}
+
+static void check_night() {
+    Turn t;
+    if (!turn_due(t)) return;
+    ScreenMode m = turn_mode(t);
+    if (ui_set_mode(m)) turn_done(t);
+}
+
+void panel_set_auto_night(bool on) {
+    autoNight = on;
+    prefs.putBool("autonight", on);
+    turn = {};   // if it's on again, it applies now
 }
 
 // Restart if loop() stops running for 15 s. Crashes already restart; this catches hangs,
@@ -387,17 +438,18 @@ void setup() {
     prefs.begin("panel", false);
     config_load();
     board_init();
-    ui_create(prefs.getInt("brightness", 100), saved_mode());
+    // The time and position first: they decide the colours to start in
+    hist_begin();
+    sun_begin();
+    check_clock_battery();   // before the time is set, which clears the chip's record
+    if (uint32_t t = board_rtc_read()) hist_set_time(t, "the clock chip");
+    else Log.println("Clock chip not set yet (or no coin cell)");
+    ui_create(prefs.getInt("brightness", 100), first_mode());
     web_init(prefs);
     net_begin(prefs);
     n2k_begin();
     if (prefs.isKey("bmvkey")) bmv_begin(prefs.getString("bmvkey", "").c_str());
-    hist_begin();
-    sun_begin();
     prefs.remove("draws");   // readings kept by the old current learning
-    check_clock_battery();   // before the time is set, which clears the chip's record
-    if (uint32_t t = board_rtc_read()) hist_set_time(t, "the clock chip");
-    else Log.println("Clock chip not set yet (or no coin cell)");
     if (prefs.getBool("test", false)) panel_set_test(true);
     print_memory("at start");
     Log.println("Switch panel ready");
@@ -419,6 +471,7 @@ void loop() {
         refresh_states();   // catches units going quiet
         check_timers();
         check_sun_off();
+        check_night();
         check_test();
         test_tick();
         update_battery();

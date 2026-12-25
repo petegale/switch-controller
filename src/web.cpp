@@ -143,6 +143,9 @@ static void handle() {
         if (ok && d["show"].is<int>()) ok = panel_set_bmv_show(d["show"] | -1, err, sizeof(err));
         if (ok && d["test"].is<bool>()) panel_set_test(d["test"] | false);
         reply(ok, err);
+    } else if (u == "/api/night") {
+        panel_set_auto_night(d["on"] | true);
+        reply_ok();
     } else if (u == "/api/wifi") {
         bool ok = net_set(d["ssid"] | "", d["pass"] | "", err, sizeof(err));
         reply(ok, err);

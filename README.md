@@ -80,7 +80,7 @@ A new alert shows in words in the header for 10 seconds, then as a triangle. Tap
 ## Settings
 The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings:
 - **Brightness**
-- **Light**, **Dark** or **Night:** the screen's colours. It starts as Light. Night is all red, to keep your night vision.
+- **Light**, **Dark** or **Night:** the screen's colours. It starts as Light. Night is all red, to keep your night vision. It comes on by itself half an hour after sunset, and at sunrise the screen goes back to Light or Dark, whichever you last chose. Tap another one to change it until the next sunset or sunrise. To stop it for good, untick it under **More** on the setup page. It needs the time and position from the chartplotter once, as the sunrise switch-off does.
 - **Set up from phone**
 
 Brightness and the colours are saved across restarts.

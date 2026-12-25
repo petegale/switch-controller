@@ -46,7 +46,7 @@ void on_position(const tN2kMsg &msg) {
     save_position(lat, lon, "NMEA 2000");
 }
 
-static const uint32_t AFTER_SUNRISE = 30 * 60;
+static const uint32_t AFTER_SUNRISE = 30 * 60, AFTER_SUNSET = 30 * 60;
 static const uint32_t SUN_WARN_MS = 15000;   // after start-up, time for the instruments to send the time and position
 // keep: "Leave it on" was tapped, this time on. Kept through a restart. done: the last switch-off time dealt with (UTC seconds)
 struct SunSaved { uint16_t ref; uint8_t keep, spare; uint32_t done; };
@@ -66,6 +66,22 @@ static SunSaved *sun_find(int circuit) {
         return &t;
     }
     return nullptr;
+}
+
+// Dark from half an hour after sunset until sunrise. Where the sun is back sooner than that, it
+// doesn't get dark.
+bool sun_last_turn(uint32_t &at, bool &dark) {
+    uint32_t now = hist_now(), rise = 0, dusk = 0, r, s;
+    if (!now || isnan(boatLat)) return false;
+    for (uint32_t d = now / 86400 - 2; d <= now / 86400 + 1; d++) {
+        if (!sun_rise_set(d, boatLat, boatLon, r, s)) continue;
+        if (r <= now && r > rise) rise = r;
+        if (s + AFTER_SUNSET <= now && s + AFTER_SUNSET > dusk) dusk = s + AFTER_SUNSET;
+    }
+    if (!rise || !dusk) return false;
+    dark = dusk - AFTER_SUNSET > rise;
+    at = dark ? dusk : rise;
+    return true;
 }
 
 // The switch-off time in the morning of UTC day d, and the sunset that follows it

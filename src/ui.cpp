@@ -847,13 +847,18 @@ static void show_mode() {
     for (int i = 0; i < 3; i++) lv_obj_set_state(mode_btns[i], LV_STATE_CHECKED, i == mode);
 }
 
+bool ui_set_mode(ScreenMode m) {
+    if (m == mode) return true;
+    if (chart_is_open() || swiping()) return false;
+    mode = m;
+    if (settings) show_mode();
+    apply_palette();
+    return true;
+}
+
 static void mode_event(lv_event_t *e) {
     ScreenMode m = (ScreenMode)(intptr_t)lv_event_get_user_data(e);
-    if (m == mode) return;
-    mode = m;
-    show_mode();
-    apply_palette();
-    on_settings_changed(brightness, mode);
+    if (m != mode && ui_set_mode(m)) on_settings_changed(brightness, mode);
 }
 
 static lv_obj_t *settings_row(lv_obj_t *card, const char *text) {

@@ -26,4 +26,5 @@ bool panel_set_sensing(int unit, int mask, char *err, size_t errlen);
 bool panel_set_bmv_key(const char *key, char *err, size_t errlen);   // "" turns it off
 enum { SHOW_SOC = 1, SHOW_V = 2, SHOW_A = 4, SHOW_W = 8, SHOW_TTG = 16, SHOW_ALL = 31 };
 bool panel_set_bmv_show(int bits, char *err, size_t errlen);         // header items
+void panel_set_auto_night(bool on);                                   // night mode when it gets dark
 void panel_set_test(bool on);                                         // made-up readings

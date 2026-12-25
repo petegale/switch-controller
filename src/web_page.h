@@ -230,6 +230,8 @@ function wifiPage(){
 function morePage(){
   app.innerHTML=top_('More')+`
     <h2><label for=title>Title on the screen</label></h2><input type=text id=title maxlength=23 autocomplete=off value="${esc(cfg.title)}">
+    <h2>Night mode</h2>${tick('autonight','Turn on when it gets dark',info.night)}
+    <p class=quiet>It goes back at sunrise. To change it for one night, use the screen's settings.</p>
     <h2>Test data</h2>${tick('testdata','Show made-up battery and tank readings',info.test)}
     <p class=quiet>For trying the battery and tank pages. The screen shows an alert while it's on.</p>
     <h2>Backup</h2><div class=stack><button class=wide data-download>Download the layout</button>
@@ -347,6 +349,7 @@ document.addEventListener('change',e=>{
   else if(t.id=='csense')sense[draftKey]=t.checked;
   else if(t.id=='rkind')ruleKind();
   else if(t.id.startsWith('bs')){let s=0;[1,2,4,8,16].forEach(v=>{if($('bs'+v).checked)s|=v});act(()=>post('/api/bmv',{show:s}),'Saved')}
+  else if(t.id=='autonight')act(()=>post('/api/night',{on:t.checked}),'Saved');
   else if(t.id=='testdata')act(()=>post('/api/bmv',{test:t.checked}),t.checked?'Test data on':'Test data off');
   else if(t.id=='wpick')$('wssid').hidden=t.value!='*';
   else if(t.id=='file'&&t.files[0]){const f=new FileReader();f.onload=()=>{t.value='';loadFile(f.result)};f.readAsText(t.files[0])}

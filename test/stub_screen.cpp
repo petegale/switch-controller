@@ -11,7 +11,12 @@ LogOut Log;
 size_t LogOut::write(uint8_t) { return 1; }
 size_t LogOut::write(const uint8_t *, size_t n) { return n; }
 void lv_timer_handler() {}
-void ui_create(int, ScreenMode) {}
+static int mode_ = -1, busy_ = 0;
+EXP int sc_mode() { return mode_; }
+EXP void sc_busy(int b) { busy_ = b; }
+EXP void sc_pick(int m) { mode_ = m; on_settings_changed(100, (ScreenMode)m); }   // tapped in the settings
+void ui_create(int, ScreenMode m) { mode_ = m; }
+bool ui_set_mode(ScreenMode m) { if (busy_) return false; mode_ = m; return true; }
 void ui_rebuild() {}
 void ui_set_state(int i, CircuitState s) { host_ui(DEV, i, s); }
 void ui_set_alerts(const AlertInfo *a, int n, const char *w) {
