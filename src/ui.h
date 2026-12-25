@@ -14,9 +14,11 @@ enum CircuitState {
     CS_NOCHANNEL,   // the unit is there but hasn't got this channel: red outline with a tag, can't be tapped
 };
 
-// Build the switch panel from the layout in cfg, with saved settings
-// (brightness 20-100 %, night mode on/off).
-void ui_create(int brightness, bool night);
+// The screen's colours. Saved as a number, so keep the order.
+enum ScreenMode { MODE_LIGHT, MODE_DARK, MODE_NIGHT };   // night: all red, to keep night vision
+
+// Build the switch panel from the layout in cfg, with saved settings (brightness 20-100 %).
+void ui_create(int brightness, ScreenMode mode);
 
 // Rebuild the switches after the layout changes. Every circuit starts as CS_OFF:
 // call ui_set_state for each afterwards.
@@ -61,8 +63,8 @@ void on_alerts_dismissed();
 // Someone tapped a switch (after confirming, if the circuit asks for it).
 void on_switch(int circuit, bool on);
 
-// Brightness or night mode changed, so main.cpp can save them.
-void on_settings_changed(int brightness, bool night);
+// Brightness or the colours changed, so main.cpp can save them.
+void on_settings_changed(int brightness, ScreenMode mode);
 
 // The circuit setup panel opened or closed: turn Wi-Fi on or off.
 // on_setup_open returns false if Wi-Fi couldn't start.

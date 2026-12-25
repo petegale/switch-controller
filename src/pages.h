@@ -11,7 +11,8 @@
 void pages_init(const lv_font_t *small, const lv_font_t *heading, const lv_font_t *text,
                 const lv_font_t *big, const lv_font_t *value_s, const lv_font_t *value_l, int w, int h);
 void pages_palette(bool night, uint32_t bg, uint32_t card, uint32_t panel, uint32_t line, uint32_t text,
-                   uint32_t label, uint32_t on, uint32_t on_text, uint32_t alert);
+                   uint32_t label, uint32_t accent, uint32_t alert,
+                   uint32_t alarm_text, uint32_t trough, uint32_t rate);
 void pages_build(lv_obj_t *battery_page, lv_obj_t *tanks_page, int top, int side, int bottom, int gap);   // margins and gap
 void pages_refresh();   // live values; twice a second
 

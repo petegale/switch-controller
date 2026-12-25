@@ -16,6 +16,10 @@ The switches then follow what the units report in PGN 127501, so they show the r
 |---|---|
 | ![Battery page: voltage, current, state of charge and starter battery](docs/battery.png) | ![Tank page: fresh water and fuel levels](docs/tanks.png) |
 
+| Dark | Night |
+|---|---|
+| ![The switches in dark mode](docs/dark.png) | ![The switches in night mode, all in red](docs/night.png) |
+
 These are drawn by the firmware's own code on a computer, at the 5" screen's size, with made-up readings.
 
 ## Download and flash
@@ -37,17 +41,19 @@ No software to install: use Chrome or Edge on a computer.
 
 If Connect doesn't find the board, hold BOOT, press and release RESET, let go of BOOT and try again.
 
-Flashing this way keeps the circuit layout and the history. It resets everything else: brightness, night mode, the battery monitor's key, your Wi-Fi, the setup page's address and both passwords (setup Wi-Fi and updates). Updating over Wi-Fi, or with Upload in PlatformIO, keeps the lot.
+Flashing this way keeps the circuit layout and the history. It resets everything else: brightness, light, dark or night mode, the battery monitor's key, your Wi-Fi, the setup page's address and both passwords (setup Wi-Fi and updates). Updating over Wi-Fi, or with Upload in PlatformIO, keeps the lot.
 
 ## What a switch shows
 | Switch | Meaning | Tap |
 |---|---|---|
 | Green | On | switches off |
-| Dark | Off | switches on |
-| Red, with ⚠ FAULT | switched on, but the output isn't live: fuse blown, no supply or relay failed | switches off |
-| Dark with a red outline, ⚠ FAULT | off now, but it faulted when last on | switches on |
-| Dark with a red outline, no words | its switch unit hasn't been heard for 10 seconds, or two units have its ID: see the alert in the header | does nothing |
-| Dark with a red outline, MISSING | its switch unit doesn't have that channel | does nothing |
+| Grey | Off | switches on |
+| Red with stripes, ⚠ FAULT | switched on, but the output isn't live: fuse blown, no supply or relay failed | switches off |
+| Grey with a red outline, ⚠ FAULT | off now, but it faulted when last on | switches on |
+| Grey with a red outline, no words | its switch unit hasn't been heard for 10 seconds, or two units have its ID: see the alert in the header | does nothing |
+| Grey with a red outline, MISSING | its switch unit doesn't have that channel | does nothing |
+
+In dark mode, switches that are off are dark green. In night mode everything is red: on is bright and off is nearly black.
 
 For the first 10 seconds after start-up, switches show Off while the units are heard for the first time.
 After a tap, the switch shows the new state for 1.5 seconds while the unit catches up.
@@ -72,8 +78,12 @@ The time comes from the chartplotter, the internet (on your Wi-Fi) or the phone 
 A new alert shows in words in the header for 10 seconds, then as a triangle. Tap it for the list. Red alerts need you now: a lost layout, units with no signal or the same ID, battery alarms, and a rule, timer or sunrise switch-off that didn't work. Orange ones leave everything working: no time or position for a sunrise switch-off, a flat clock battery (checked at start-up) and test data showing. The number beside the triangle counts the alerts you haven't dismissed. **Dismiss all** leaves just the triangle, in the same colour as the rest of the header. Each alert goes when its problem is fixed, and comes back if it happens again or the screen restarts.
 
 ## Settings
-The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings: brightness, night mode and **Set up from phone**.
-Brightness and night mode are saved across restarts.
+The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings:
+- **Brightness**
+- **Light**, **Dark** or **Night:** the screen's colours. It starts as Light. Night is all red, to keep your night vision.
+- **Set up from phone**
+
+Brightness and the colours are saved across restarts.
 Neither board can dim its backlight, so brightness is a dark overlay drawn over the screen.
 The backlight turns off after 10 minutes without a touch (`SCREEN_SLEEP_MS` in `src/main.cpp`). The next touch only wakes the screen, so nothing is switched by accident.
 
