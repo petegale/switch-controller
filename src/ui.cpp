@@ -75,8 +75,8 @@ static const Palette LIGHT = {
     0xFFFFFF,   // background
     0x7F8A90,   // wave lines on it, faint (see wave_strength)
     0xFFFFFF,   // pop-up cards
-    0xECEDEE,   // switch off
-    0xA3A9AC,   // thin outline round switches that are off, tiles and cards
+    0xDEDFDE,   // switch off: a grey the 16-bit screen shows with no tint
+    0x8C8E8C,   // thin outline round switches that are off, tiles and cards
     0x14181A,   // dark text, the same everywhere
     0x93DDA3,   // switch on and ticks: a green tint
     0x14181A,   // text on an on switch
@@ -89,8 +89,8 @@ static const Palette LIGHT = {
     0x3A4246,   // slider and toggle knobs
     60,
     0x1B7F38,   // edge of an on switch, and sliders: a deep green
-    0xC6CACC,   // slider and toggle tracks
-    0xC6CACC,   // the empty part of the battery bar
+    0xB5B6B5,   // slider and toggle tracks
+    0xB5B6B5,   // the empty part of the battery bar
     0x0B6F8F,   // rate line on the charts: apart from the columns
     0xFFFFFF,   // text on the battery alarm
     0xC4302B,   // stripes over a fault
