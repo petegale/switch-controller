@@ -134,6 +134,9 @@ Telnet isn't encrypted, so anyone on the same network could see its password and
 
 GitHub builds both screens' firmware and runs the tests, on Linux and on a Mac, every time something is pushed to `main`.
 
+### Releasing
+To release a version, set `FW_VERSION` in `src/main.cpp`, write `release-notes/<version>.md`, update the version under [Download and flash](#download-and-flash) and push. Then on GitHub, open **Actions**, **Release**, **Run workflow** and type the version. It builds and tests everything before publishing.
+
 ## Spacing and sizes
 Margins and gaps are set at the top of `src/ui.cpp`, in pixels for the 800 x 480 screen.
 They're scaled automatically from the screen height, so the 5B gets the same layout at 1.25x.
