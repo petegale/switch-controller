@@ -21,7 +21,7 @@
 #include "sun_off.h"
 #include "alerts.h"
 
-#define FW_VERSION "0.4.0"   // sent to other devices on the network
+#define FW_VERSION "0.5.0"   // sent to other devices on the network
 
 // NMEA 2000: taps go out as PGN 127502 (Switch Bank Control) to the switch unit
 // whose bank instance matches the circuit's unit. The switches show what the
