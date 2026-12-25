@@ -489,44 +489,6 @@ static void close_detail() {
     if (detail_card) { overlay_close(detail_card); detail_card = nullptr; }
 }
 
-// "Turn off 30 mins after sunrise": the whole row can be tapped
-static void sun_row(lv_obj_t *card, int idx, const SunOff &v) {
-    lv_obj_t *row = lv_obj_create(card);
-    lv_obj_remove_style_all(row);
-    lv_obj_set_size(row, LV_PCT(100), px(60));
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, px(14), 0);
-    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-
-    lv_obj_t *box = lv_obj_create(row);
-    lv_obj_remove_style_all(box);
-    lv_obj_add_style(box, &st_btn, 0);
-    lv_obj_add_style(box, &st_btn_on, LV_STATE_CHECKED);
-    lv_obj_set_style_radius(box, px(6), 0);
-    lv_obj_set_size(box, px(36), px(36));
-    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_state(box, LV_STATE_CHECKED, v.ticked);
-    lv_obj_t *tick = lv_label_create(box);
-    lv_label_set_text(tick, LV_SYMBOL_OK);
-    lv_obj_set_style_text_font(tick, F->heading, 0);
-    lv_obj_center(tick);
-    set_hidden(tick, !v.ticked);
-
-    lv_obj_t *l = lv_label_create(row);
-    lv_label_set_text(l, "Turn off 30 mins after sunrise");
-    lv_obj_set_style_text_font(l, F->light, 0);
-
-    lv_obj_add_event_cb(row, [](lv_event_t *e) {
-        lv_obj_t *box = lv_obj_get_child((lv_obj_t *)lv_event_get_current_target(e), 0);
-        bool on = !lv_obj_has_state(box, LV_STATE_CHECKED);
-        lv_obj_set_state(box, LV_STATE_CHECKED, on);
-        set_hidden(lv_obj_get_child(box, 0), !on);
-        sun_off_set((int)(intptr_t)lv_event_get_user_data(e), on);
-    }, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
-}
-
 static void open_detail(int idx) {
     if (idx < 0 || idx >= cfg.n) return;
     close_detail();
@@ -560,12 +522,11 @@ static void open_detail(int idx) {
             close_detail();
             fault_reset(idx);
         }, (void *)(intptr_t)idx);
-    }
-
-    SunOff v;
-    if (sun_off_get(idx, v)) {
-        sun_row(card, idx, v);
-        if (!v.next) lv_obj_add_style(line("Needs the time and position from the chartplotter once.", F->heading), &st_label, 0);
+    } else if (sun_can_keep(idx)) {
+        card_button(card, "Leave it on", LV_PCT(100), [](lv_event_t *e) {
+            close_detail();
+            sun_keep((int)(intptr_t)lv_event_get_user_data(e));
+        }, (void *)(intptr_t)idx);
     }
     overlay_show(detail_card);
 }

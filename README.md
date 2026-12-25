@@ -60,7 +60,7 @@ After a tap, the switch shows the new state for 1.5 seconds while the unit catch
 
 Press and hold a switch for its card: its state, any fault and what to check.
 
-A circuit can be set up to turn off 30 minutes after sunrise (for an anchor light). Turn it on by hand. While it's on, a tag shows when it goes off, such as **OFF 08:02**. To leave it on, untick **Turn off 30 mins after sunrise** on its card. It needs the time and position from the chartplotter once, then works with the instruments off. If the time or position isn't known, or the clock's coin cell is flat or missing, there's an alert. The clock chip can't tell when the cell is only getting low.
+A circuit can be set up to turn off 30 minutes after sunrise (for an anchor light). Turn it on by hand. While it's on, a tag shows when it goes off, such as **OFF 08:02**. To leave it on past sunrise, press and hold it and tap **Leave it on**. That lasts until it's next switched off, then it's back to normal. It needs the time and position from the chartplotter once, then works with the instruments off. If the time or position isn't known, or the clock's coin cell is flat or missing, there's an alert. The clock chip can't tell when the cell is only getting low.
 
 To clear a fault, press and hold the switch and tap **Reset fault**. If the circuit is still on, the button is **Switch off**, which clears the fault too.
 The mark also clears by itself when the circuit next comes on properly. If the cause isn't fixed, the fault comes back when you switch it on.

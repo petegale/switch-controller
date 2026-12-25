@@ -27,7 +27,8 @@ EXP void sc_detail(int i, char *b, int n) {
     circuit_detail(i, d);
     snprintf(b, n, "%s | %s", d.state, d.text);
 }
-EXP void sc_sun(int i, bool on) { sun_off_set(i, on); }
+EXP bool sc_keep(int i) { bool can = sun_can_keep(i); sun_keep(i); return can; }
+EXP uint32_t sc_goes_off(int i) { return sun_goes_off(i); }
 EXP void sc_dismiss() { on_alerts_dismissed(); }
 EXP int sc_lowsoc() { return BMV_ALARM_LOW_SOC; }
 EXP int sc_lowv() { return BMV_ALARM_LOW_V; }

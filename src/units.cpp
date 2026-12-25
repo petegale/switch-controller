@@ -1,6 +1,7 @@
 #include "units.h"
 #include "rules.h"
 #include "alerts.h"
+#include "sun_off.h"
 #include "unit_msg.h"
 #include "net.h"
 #include <esp_heap_caps.h>
@@ -242,6 +243,7 @@ void on_status(const tN2kMsg &msg) {
     u->fault = fault;
     u->toConfirm &= avail & live;
     confirm_on(u, now);
+    sun_heard(u);
     refresh_states();
 }
 

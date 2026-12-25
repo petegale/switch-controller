@@ -7,7 +7,8 @@
 // ---------- off after sunrise ----------
 //
 // A circuit set up for it (the anchor light) switches off 30 minutes after sunrise,
-// unless that's unticked on its card. It's switched on by hand. Sunrise comes from the
+// unless "Leave it on" is tapped on its card: that lasts until it's next switched off, so it
+// can't be left that way by mistake. It's switched on by hand. Sunrise comes from the
 // clock and the boat's last position, both kept through a power cut, so it works with the
 // instruments off. It switches off once a morning: turned back on after that, it stays on
 // until the next. If it doesn't go off, there's an alert and it's tried again every minute
@@ -47,8 +48,8 @@ void on_position(const tN2kMsg &msg) {
 
 static const uint32_t AFTER_SUNRISE = 30 * 60;
 static const uint32_t SUN_WARN_MS = 15000;   // after start-up, time for the instruments to send the time and position
-// untick: the card's box is unticked. done: the last switch-off time dealt with (UTC seconds)
-struct SunSaved { uint16_t ref; uint8_t untick, spare; uint32_t done; };
+// keep: "Leave it on" was tapped, this time on. Kept through a restart. done: the last switch-off time dealt with (UTC seconds)
+struct SunSaved { uint16_t ref; uint8_t keep, spare; uint32_t done; };
 static SunSaved sun[MAX_CIRCUITS];
 static uint32_t sunTried[MAX_CIRCUITS];      // when each was last told to go off (0 = not yet)
 static const uint32_t SUN_RETRY_MS = 60000;
@@ -77,16 +78,49 @@ static bool sun_off_at(uint32_t d, uint32_t &off, uint32_t &sunset) {
     return true;
 }
 
-bool sun_off_get(int circuit, SunOff &v) {
+bool sun_kept(int circuit) {
     if (circuit < 0 || circuit >= cfg.n || !cfg.c[circuit].sun_off) return false;
     const SunSaved *t = sun_find(circuit);
-    v.ticked = t && !t->untick;
-    v.next = 0;
+    return t && t->keep;
+}
+
+// When a circuit's own setting next switches it off. 0 if it has none, it's being left on,
+// or the time or position isn't known.
+static uint32_t own_time(int circuit) {
     uint32_t now = hist_now(), off, sunset;
-    if (!now || isnan(boatLat)) return true;
-    for (uint32_t d = now / 86400 - 1; d <= now / 86400 + 2 && !v.next; d++)
-        if (sun_off_at(d, off, sunset) && off > now) v.next = off;
-    return true;
+    if (!cfg.c[circuit].sun_off || sun_kept(circuit) || !now || isnan(boatLat)) return 0;
+    for (uint32_t d = now / 86400 - 1; d <= now / 86400 + 2; d++)
+        if (sun_off_at(d, off, sunset) && off > now) return off;
+    return 0;
+}
+
+static bool reported_on(int circuit) {
+    const CircuitCfg &c = cfg.c[circuit];
+    const Unit *u = unit_get(c.unit, false);
+    return unit_live(u) && u->known && !unit_dup(u) && ((u->on | u->fault) & (1u << (c.ch - 1)));
+}
+
+bool sun_can_keep(int circuit) {
+    return circuit >= 0 && circuit < cfg.n && reported_on(circuit) && own_time(circuit);
+}
+
+void sun_keep(int circuit) {
+    SunSaved *t = sun_can_keep(circuit) ? sun_find(circuit) : nullptr;
+    if (!t) return;
+    t->keep = 1;
+    sun_save();
+    Log.printf("%s: left on\n", cfg.c[circuit].name);
+}
+
+// Off, however it was switched: back to normal for the next time it's on
+void sun_heard(const Unit *u) {
+    for (SunSaved &t : sun) {
+        if (!t.ref || !t.keep || ref_unit(t.ref) != u->id) continue;
+        uint32_t bit = 1u << (ref_ch(t.ref) - 1);
+        if (!(u->avail & bit) || ((u->on | u->fault) & bit)) continue;
+        t.keep = 0;
+        sun_save();
+    }
 }
 
 // When a circuit that's on will go off after sunrise: by its own setting, or because it
@@ -97,8 +131,8 @@ uint32_t sun_goes_off(int circuit) {
     uint8_t queue[MAX_CIRCUITS] = { (uint8_t)circuit };
     for (int head = 0, tail = 1; head < tail; head++) {
         int i = queue[head];
-        SunOff v;
-        if (sun_off_get(i, v) && v.ticked && v.next && (!best || v.next < best)) best = v.next;
+        uint32_t at = own_time(i);
+        if (at && (!best || at < best)) best = at;
         CircuitRef ref = make_ref(cfg.c[i].unit, cfg.c[i].ch);
         for (int l = 0; l < cfg.n; l++) {
             const CircuitCfg &c = cfg.c[l];
@@ -114,23 +148,11 @@ uint32_t sun_goes_off(int circuit) {
     return best;
 }
 
-void sun_off_set(int circuit, bool ticked) {
-    SunSaved *t = sun_find(circuit);
-    if (!t) return;
-    t->untick = !ticked;
-    t->done = hist_now();   // a sunrise already past doesn't count
-    sun_save();
-    Log.printf("%s: off after sunrise %s\n", cfg.c[circuit].name, ticked ? "ticked" : "unticked");
-}
-
-// What's stopping the sunrise switch-off from working, if any circuit has it ticked
+// What's stopping the sunrise switch-off from working, if any circuit is set up for it
 const char *sun_blocked() {
     bool noTime = !hist_now();
     if ((!noTime && !isnan(boatLat)) || millis() < SUN_WARN_MS) return nullptr;
-    for (int i = 0; i < cfg.n; i++) {
-        SunOff v;
-        if (sun_off_get(i, v) && v.ticked) return noTime ? "Time not set" : "No position";
-    }
+    for (int i = 0; i < cfg.n; i++) if (cfg.c[i].sun_off) return noTime ? "Time not set" : "No position";
     return nullptr;
 }
 
@@ -145,7 +167,7 @@ void check_sun_off() {
         const CircuitCfg &c = cfg.c[i];
         if (!c.sun_off) continue;
         SunSaved *t = sun_find(i);
-        if (!t || t->untick) continue;
+        if (!t || t->keep) continue;
         const Unit *u = unit_get(c.unit, false);
         if (!unit_live(u) || !u->known || unit_dup(u) || !(u->avail & (1u << (c.ch - 1)))) continue;   // wait till it can be switched
         for (uint32_t d = now / 86400 - 1; d <= now / 86400; d++) {
@@ -186,9 +208,9 @@ void sun_report() {
     auto hm = [](uint32_t e, char *out) { time_t t = e; struct tm l; localtime_r(&t, &l); strftime(out, 8, "%H:%M", &l); };
     if (sun_rise_set(now / 86400, boatLat, boatLon, r, s)) { hm(r, a); hm(s, b); Log.printf("Today: sunrise %s, sunset %s\n", a, b); }
     for (int i = 0; i < cfg.n; i++) {
-        SunOff v;
-        if (!sun_off_get(i, v)) continue;
-        if (v.next) hm(v.next, b); else strcpy(b, "?");
-        Log.printf("%s: off after sunrise %s, next at %s\n", cfg.c[i].name, v.ticked ? "ticked" : "unticked", b);
+        if (!cfg.c[i].sun_off) continue;
+        uint32_t at = own_time(i);
+        if (at) hm(at, b);
+        Log.printf("%s: %s%s\n", cfg.c[i].name, sun_kept(i) ? "left on" : "off after sunrise, next at ", sun_kept(i) ? "" : at ? b : "?");
     }
 }

@@ -84,7 +84,7 @@ const char *setup_home_wifi();   // your Wi-Fi's name if the page is served on i
 struct CircuitDetail {
     char state[64];    // "On for 5 min", "Lost power 3 min ago"
     bool problem;      // show the state in red, and where the circuit is
-    char text[160];    // what to check, or when it switches off
+    char text[200];    // what to check, or when it switches off
     char where[32];    // "Unit 2, channel 3"
 };
 void circuit_detail(int circuit, CircuitDetail &d);
@@ -102,11 +102,8 @@ void fault_reset(int circuit);
 void ui_go_page_now(int page);
 int ui_current_page();
 
-// "Turn off 30 mins after sunrise" on a circuit's detail card (circuits set up for it)
-struct SunOff {
-    bool ticked;
-    uint32_t next;   // UTC seconds of the next one; 0 until the time and a position are known
-};
-bool sun_off_get(int circuit, SunOff &v);   // false if the circuit isn't set up for it
-void sun_off_set(int circuit, bool ticked);
+// Circuits set up to turn off after sunrise. "Leave it on", on the detail card, stops that until
+// the circuit is next switched off.
+bool sun_can_keep(int circuit);             // it's on, and would go off
+void sun_keep(int circuit);
 uint32_t sun_goes_off(int circuit);         // when it will go off, also if it follows one that will; 0 if it won't

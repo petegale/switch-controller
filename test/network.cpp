@@ -404,12 +404,7 @@ int main(int a, char **v) {
         apply(4, L("", ",\"suntimer\":true").c_str());
         run(1500);
         ck(A.find("Time not set") != string::npos, "no time: warned", A);
-        sy<void (*)(int, bool)>(4, "sc_sun")(0, false);
-        run(1500);
-        ck(A == "", "box unticked: no warning", A);
-        sy<void (*)(int, bool)>(4, "sc_sun")(0, true);
-        run(1500);
-        ck(A[0] == '?', "ticked again: warned, in orange", A);
+        ck(A[0] == '?', "in orange", A);
         epoch0 = 1797897600u;
         run(1500);
         ck(A.find("No position") != string::npos, "time but no position: warned", A);
@@ -603,6 +598,94 @@ int main(int a, char **v) {
         start(4, false);
         run(500);
         ck(sy<float (*)()>(4, "sc_lat")() != 0, "0,0 saved by older firmware is dropped");
+    }
+    if (t == "keep") {   // "Leave it on"
+        const uint32_t day = 1797897600u;
+        auto at = [&](int d, int h, int m) { epoch0 = day + d * 86400 + h * 3600 + m * 60 - T / 1000; run(3000); };
+        // Run through the switch-off, about 08:35. Jumping past it would look like switching on by hand after it
+        auto sunrise = [&](int d) { at(d, 8, 32); run(400000); };
+        auto keep = [&](int i) { return sy<bool (*)(int)>(4, "sc_keep")(i); };   // false if there was nothing to tap
+        auto goes = [&](int i) { return sy<uint32_t (*)(int)>(4, "sc_goes_off")(i); };
+        auto card = [&] {
+            static char b[300];
+            sy<void (*)(int, char *, int)>(4, "sc_detail")(0, b, 300);
+            return string(b);
+        };
+        auto restart = [&] {
+            D[4].on = false;
+            start(4, false);
+            run(5000);
+        };
+        up();
+        apply(4, L("", ",\"suntimer\":true").c_str());
+        run(2500);
+        tap(4, 0, true);
+        run(3000);
+        ck(!keep(0) && card().find("needs the time") != string::npos, "no time or position: card says so, nothing to tap", card());
+        sy<void (*)(double, double)>(4, "sc_pos")(50.8, -1.3);
+        at(0, 20, 0);
+        ck(goes(0) && card().find("Switches off at 08:") != string::npos, "on at dusk: card gives the time", card());
+        ck(!keep(1), "a circuit not set up for it: nothing to tap");
+        sunrise(1);
+        ck(!live(0, 0), "normal night: off after sunrise");
+        ck(!keep(0) && card().find("Switches off") == string::npos, "off: nothing to tap", card());
+
+        at(1, 20, 0);
+        tap(4, 0, true);
+        run(3000);
+        ck(keep(0) && !goes(0) && card().find("Staying on") != string::npos, "left on: no time on the switch, card says so", card());
+        restart();
+        at(2, 3, 0);
+        ck(!goes(0), "screen restarted in the night: still left on");
+        power(0, false);
+        run(15000);
+        power(0, true);
+        run(5000);
+        ck(live(0, 0) && !goes(0), "unit lost power in the night: still left on");
+        sunrise(2);
+        ck(live(0, 0), "stays on after sunrise");
+        sunrise(3);
+        ck(live(0, 0), "and after the next one");
+        tap(4, 0, false);
+        run(3000);
+        at(3, 20, 0);
+        tap(4, 0, true);
+        run(3000);
+        ck(goes(0), "off and on again: back to normal");
+        sunrise(4);
+        ck(!live(0, 0), "and goes off after sunrise");
+
+        at(4, 20, 0);
+        tap(4, 0, true);
+        run(3000);
+        keep(0);
+        tap(4, 0, false);
+        run(150);
+        tap(4, 0, true);
+        run(3000);
+        ck(live(0, 0) && goes(0), "a quick off and on counts too");
+        keep(0);
+        ck(!goes(0), "left on again");
+        start(5, false);   // stands in for the chartplotter
+        run(5000);
+        auto plot = [&](bool on) { sy<void (*)(int, int, int, bool)>(5, "sc_plotter")(sy<int (*)()>(0, "su_addr")(), 1, 1, on); };
+        plot(false);
+        run(3000);
+        ck(!live(0, 0), "switched off from a chartplotter");
+        plot(true);
+        run(3000);
+        ck(live(0, 0) && goes(0), "and on again: back to normal");
+        keep(0);
+        D[4].on = false;
+        run(1000);
+        plot(false);
+        run(1000);
+        start(4, false);
+        run(5000);
+        ck(!live(0, 0), "switched off while the screen had no power");
+        tap(4, 0, true);
+        run(3000);
+        ck(goes(0), "then on: back to normal");
     }
     if (t == "layout") {
         start(0, true);

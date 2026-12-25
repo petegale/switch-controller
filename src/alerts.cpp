@@ -246,5 +246,13 @@ void circuit_detail(int i, CircuitDetail &d) {
             add("Switches off in %s.\n", age);
         }
     }
+    if (s == CS_ON || s == CS_FAULT) {
+        if (time_t at = sun_goes_off(i)) {
+            struct tm l;
+            localtime_r(&at, &l);
+            add("Switches off at %02d:%02d.\n", l.tm_hour, l.tm_min);
+        } else if (sun_kept(i)) add("Staying on until you switch it off.\n");
+        else if (c.sun_off) add("Can't switch off after sunrise yet: needs the time and position from the chartplotter once.\n");
+    }
     while (n > 0 && n <= (int)len && buf[n - 1] == '\n') buf[--n] = 0;   // no blank line at the end
 }
