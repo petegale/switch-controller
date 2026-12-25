@@ -17,14 +17,14 @@ The switches then follow what the units report in PGN 127501, so they show the r
 These are drawn by the firmware's own code on a computer, at the 5" screen's size, with made-up readings.
 
 ## Download and flash
-Firmware, ready to flash (version 0.3.0). The rest of this page describes the current code, which is newer: the battery and tank pages, alerts, sunrise switch-off and Wi-Fi updates aren't in 0.3.0. For those, [build from source](#build-from-source).
+Firmware, ready to flash (version 0.4.0).
 
 Pick the file for your screen:
 - [switch-panel-4.3b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-4.3b.bin) for the ESP32-S3-Touch-LCD-4.3B
 - [switch-panel-5b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-5b.bin) for the ESP32-S3-Touch-LCD-5B
 
 All versions are on the [releases page](https://github.com/petegale/switch-controller/releases).
-Each switch unit needs its own firmware too: see the [switch unit](https://github.com/petegale/switch-bank-waveshare#download-and-flash).
+Each switch unit needs its own firmware too: see the [switch unit](https://github.com/petegale/switch-bank-waveshare#download-and-flash). Its 0.3.0 switches fine with this screen, rules and timers included. But only 0.4.0 says why a circuit has faulted, marks bypassed circuits and ignores short dips in the supply, which 0.3.0 shows as faults.
 
 No software to install: use Chrome or Edge on a computer.
 1. Download the file for your board (above).
@@ -128,7 +128,7 @@ Once the screen is on your Wi-Fi, it takes updates with `espota.py` (it's in the
 Telnet isn't encrypted, so anyone on the same network could see its password and use the log, but not send an update. Only use it on a network you trust.
 
 ### Tests
-`test/run.sh` runs the firmware of the touchscreen and the switch units together on a computer, on a pretend NMEA 2000 network with pretend relays and fuses. It checks taps, rules, timers, faults, alerts and lost messages in a few seconds. It's for a Mac, and needs one build first (for the libraries) and the [switch unit's project](https://github.com/petegale/switch-bank-waveshare) next to this one.
+`test/run.sh` runs the firmware of the touchscreen and the switch units together on a computer, on a pretend NMEA 2000 network with pretend relays and fuses. It checks taps, rules, timers, faults, alerts and lost messages in about 10 seconds. It works on a Mac and on Linux, with zsh and clang. It needs one build of `lcd_5b` first (for the libraries) and the [switch unit's project](https://github.com/petegale/switch-bank-waveshare) next to this one.
 
 ## Spacing and sizes
 Margins and gaps are set at the top of `src/ui.cpp`, in pixels for the 800 x 480 screen.
