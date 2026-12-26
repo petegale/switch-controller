@@ -11,8 +11,8 @@ static const char WEB_PAGE[] = R"HTML(<!doctype html>
 <script>document.documentElement.className=localStorage.mode||'dark'</script>
 <style>
 /* The same colours as the screen, in the mode it's in now: see the palettes in ui.cpp */
-:root{--r:8px;color-scheme:dark;--bg:#070f0e;--card:#1e312f;--ctl:#2f4a47;--edge:#3b5956;--text:#e6eeeb;--quiet:#9db1ad;--line:#2f4a47;--on:#22903e;--on-text:#000;--go:#22903e;--bad:#ff8d8a;--fault:#e0413a;--err:#c4302b;--err-text:#fff;--wave:#7fb5ad}
-:root.light{color-scheme:light;--bg:#fff;--card:#fff;--ctl:#dedfde;--edge:#8c8e8c;--text:#14181a;--quiet:#545b5f;--line:#dedfde;--on:#93dda3;--on-text:#14181a;--go:#1b7f38;--bad:#c4302b;--fault:#c4302b;--err:#f7b0ab;--err-text:#14181a;--wave:#7f8a90}
+:root{--r:8px;color-scheme:dark;--list:var(--card);--rim:transparent;--bg:#070f0e;--card:#1e312f;--ctl:#2f4a47;--edge:#3b5956;--text:#e6eeeb;--quiet:#9db1ad;--line:#2f4a47;--on:#22903e;--on-text:#000;--go:#22903e;--bad:#ff8d8a;--fault:#e0413a;--err:#c4302b;--err-text:#fff;--wave:#7fb5ad}
+:root.light{color-scheme:light;--list:#f1f2f1;--rim:#8c8e8c;--bg:#fff;--card:#fff;--ctl:#dedfde;--edge:#8c8e8c;--text:#14181a;--quiet:#545b5f;--line:#cfd1cf;--on:#93dda3;--on-text:#14181a;--go:#1b7f38;--bad:#c4302b;--fault:#c4302b;--err:#f7b0ab;--err-text:#14181a;--wave:#7f8a90}
 :root.night{--bg:#000;--card:#1a0606;--ctl:#320c0a;--edge:#641a18;--text:#d84a3c;--quiet:#b83c32;--line:#3a0e0c;--on:#c82a1e;--on-text:#000;--go:#ff3020;--bad:#ff3020;--fault:#ff3020;--err:#4a0b08;--err-text:#ff8a70;--wave:#b03a30}
 *{box-sizing:border-box}
 #waves{position:fixed;inset:0;z-index:-1;opacity:.13}
@@ -24,14 +24,15 @@ h2{font-size:1em;font-weight:600;color:var(--quiet);margin:1.6em 0 .5em}
 p{margin:.6em 0}
 input,select,button{font:inherit;color:inherit;min-height:46px;border-radius:var(--r);border:0}
 input[type=text],input[type=password],input[type=number],select{width:100%;padding:0 12px;background:var(--card);border:1px solid var(--edge)}
-button{cursor:pointer;background:var(--ctl);padding:0 16px}
+button{cursor:pointer;background:var(--ctl);border:1px solid var(--rim);padding:0 16px}
 button:disabled,input:disabled{opacity:.4;cursor:default}
 button.main{background:var(--on);color:var(--on-text);width:100%;font-weight:600}
 button.wide{width:100%}
+button.plain,.item>.open,.item .arrow,.top button{border:0}
 button.plain{background:none;color:var(--quiet)}
 button.bad{background:none;color:var(--bad)}
 :focus-visible{outline:2px solid var(--go);outline-offset:2px}
-.list{background:var(--card);border:1px solid var(--edge);border-radius:var(--r);overflow:hidden}
+.list{background:var(--list);border:1px solid var(--edge);border-radius:var(--r);overflow:hidden}
 .item{display:flex;align-items:center;gap:4px;border-top:1px solid var(--line);padding-right:6px;min-height:54px}
 .item:first-child{border-top:0}
 .item>.open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border-radius:0;text-align:left;padding:0 8px 0 14px;min-height:54px}
