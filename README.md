@@ -154,7 +154,32 @@ Font sizes for each screen are in `FONTS_SMALL` and `FONTS_LARGE` in the same fi
 The fonts only have plain letters, numbers and punctuation (and the lightbulb), so other characters in names show as `?`.
 
 ## Case for the 5" screen
-A two-part case for mounting the ESP32-S3-Touch-LCD-5B in a panel, designed to keep water out. It hasn't been printed or tested yet.
+There are two designs. Neither has been printed or tested yet. The STL files are in millimetres, and neither case fits the 4.3" screen.
+
+### One piece
+Fewer parts and no glue, so the screen comes out again. It mounts in a panel, or in a U bracket.
+
+![The one-piece case from the front, with the screen in it, and from the back, with the two lugs for a U bracket](docs/case-one-piece.png)
+
+The screen drops in from the front. Four screws through the back go into the board's stand-offs and pull the glass down onto a foam gasket. To reach the USB socket or SD card, undo those four screws and lift the screen out.
+
+- [`one_piece.stl`](case/one_piece.stl): 142 x 103 mm. Print it in PA12 nylon (MJF).
+- [`one_piece.step`](case/one_piece.step): the same, to open in a CAD program.
+- [`one_piece.py`](case/one_piece.py): the design itself, with its sizes at the top. Change them and run it to make both files again.
+- [`BOM.txt`](case/BOM.txt): the end lists what's different from the two-part case.
+
+Putting it together:
+1. Leave the backing paper on the tape around the back of the glass. Without it, the screen sticks in.
+2. Fit the connector and breather, and wire the connector to the screen's green terminals. Leave enough slack to lift the screen out.
+3. Lay the foam gasket on the ledge and lower the screen in. The USB socket and the touch cable each have a notch.
+4. Put a sealing washer on each M2.5 screw and tighten it until it stops. The posts set how far the foam is squeezed.
+
+It needs the same hole in the panel as the two-part case, 131 x 92 mm plus a little clearance, with the panel screws in the same places. For a U bracket, put an M5 insert in each lug. The lugs' faces are flush with the sides, 131 mm apart.
+
+### Two parts
+A two-part case for mounting the ESP32-S3-Touch-LCD-5B in a panel, designed to keep water out. The screen is glued in.
+
+Waveshare's 3D model shows the touch cable bulging about 1.5 mm into the rim, on the bottom edge towards the right, seen from the front. Check this before gluing, and file a notch 16 mm wide and 2.5 mm deep there if it touches.
 
 ![The case from the front, with the screen in it, and from the back, with the holes for the connector and breather](docs/case.png)
 
@@ -163,7 +188,7 @@ The files are in [`case`](case):
 - [`rear_case.stl`](case/rear_case.stl): the back, 131 x 92 mm. Print it in 9600 resin (SLA).
 - [`BOM.txt`](case/BOM.txt): everything to buy, with suppliers and prices from December 2026.
 
-Buy and measure the connector and breather before ordering the prints, as the holes are sized for them. The STL files are in millimetres. The case doesn't fit the 4.3" screen.
+Buy and measure the connector and breather before ordering the prints, as the holes are sized for them.
 
 ## Files
 - `src/main.cpp`: start-up, the main loop, tanks and the console
@@ -188,7 +213,7 @@ Buy and measure the connector and breather before ordering the prints, as the ho
 - `src/board.cpp`: screen, touch and backlight set-up. Both boards share pins; only the screen size and timings differ.
 - `src/n2k_twai.cpp`: the CAN driver, shared with the switch unit firmware
 - `test/`: the tests
-- `case/`: the case for the 5" screen, and its parts list
+- `case/`: the two cases for the 5" screen, and their parts list
 
 ## Not tested yet
 Both screens run on the bench with a real switch unit. These haven't been tried yet:

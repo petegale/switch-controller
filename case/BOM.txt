@@ -132,3 +132,25 @@ B. M12 x 1.5 breather, WISKA VentPLUG
    Supplier:  CPC (cpc.farnell.com), order code EN85885
    Price:     £2.25 ex VAT
    Note:      Also needs an M12 x 1.5 nut.
+
+
+ONE-PIECE CASE
+What changes from the list above. Suppliers and prices not checked yet.
+
+Leave out:  1, 2 (printed parts), 5 (case screws), 6 (panel screws),
+            9 (M3 inserts), 10 (Sikaflex), 11 (1.5 mm foam),
+            13 (primer).
+
+Add:
+C. One-piece case, one_piece.stl, PA12 nylon (MJF)            1
+D. M2.5 x 8 pan head screw, A4 stainless                      6 (4 needed)
+E. M2.5 sealing washer, rubber-faced, about 1 mm thick,       6 (4 needed)
+   no more than 6.5 mm across
+F. M3 pan head screw, A4 stainless, head no more than         6 (4 needed)
+   6 mm across (holds the case to the panel).
+   Length: the panel's thickness plus 10 mm
+G. Silicone foam, 2 mm: item 12 does both gaskets. For the glass, cut a
+   strip that fits the ledge, 3 mm wide at the sides and 5 mm at the top
+   and bottom. Choose the softest grade.
+H. For a U bracket: M5 heat-set insert, 9.5 mm long           2
+   Check it suits a 6.4 mm hole.
