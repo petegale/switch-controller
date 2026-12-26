@@ -140,6 +140,7 @@ const char *setup_password() { return web_password(); }
 const char *setup_url() { return web_url(); }
 const char *setup_home_wifi() { return web_on_home() ? net_ssid() : nullptr; }
 
+static ScreenMode saved_mode();
 void panel_state_json(String &out) {
     JsonDocument d;
     config_to_json(cfg, d["config"].to<JsonObject>());
@@ -176,6 +177,8 @@ void panel_state_json(String &out) {
     w["host"] = net_host();
     d["test"] = testMode;
     d["night"] = autoNight;
+    static const char *MODES[] = { "light", "dark", "night" };   // the page takes the screen's colours
+    d["mode"] = MODES[saved_mode()];
     d["clockbatt"] = clockBattBad;
     serializeJson(d, out);
 }

@@ -5,15 +5,19 @@
 // Plain HTML and JavaScript, no outside files, so it works with no internet.
 
 static const char WEB_PAGE[] = R"HTML(<!doctype html>
-<html lang=en style="background:#070f0e"><head><meta charset=utf-8>
+<html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>Switch panel setup</title>
+<script>document.documentElement.className=localStorage.mode||'dark'</script>
 <style>
-:root{--bg:#070f0e;--card:#1e312f;--ctl:#2f4a47;--edge:#3b5956;--text:#e6eeeb;--quiet:#9db1ad;--line:#2f4a47;--on:#22903e;--on-text:#000;--bad:#ff8d8a;--r:8px}
+/* The same colours as the screen, in the mode it's in now: see the palettes in ui.cpp */
+:root{--r:8px;color-scheme:dark;--bg:#070f0e;--card:#1e312f;--ctl:#2f4a47;--edge:#3b5956;--text:#e6eeeb;--quiet:#9db1ad;--line:#2f4a47;--on:#22903e;--on-text:#000;--go:#22903e;--bad:#ff8d8a;--fault:#e0413a;--err:#c4302b;--err-text:#fff;--wave:#7fb5ad}
+:root.light{color-scheme:light;--bg:#fff;--card:#fff;--ctl:#dedfde;--edge:#8c8e8c;--text:#14181a;--quiet:#545b5f;--line:#dedfde;--on:#93dda3;--on-text:#14181a;--go:#1b7f38;--bad:#c4302b;--fault:#c4302b;--err:#f7b0ab;--err-text:#14181a;--wave:#7f8a90}
+:root.night{--bg:#000;--card:#1a0606;--ctl:#320c0a;--edge:#641a18;--text:#d84a3c;--quiet:#b83c32;--line:#3a0e0c;--on:#c82a1e;--on-text:#000;--go:#ff3020;--bad:#ff3020;--fault:#ff3020;--err:#4a0b08;--err-text:#ff8a70;--wave:#b03a30}
 *{box-sizing:border-box}
 #waves{position:fixed;inset:0;z-index:-1;opacity:.13}
 body{font-family:"Avenir Next",system-ui,-apple-system,sans-serif;margin:0;background:var(--bg);color:var(--text);line-height:1.4}
-html body{background:none}
+html{background:var(--bg)}html body{background:none}
 main{max-width:560px;margin:auto;padding:12px 16px 90px}
 h1{font-size:1.4em;font-weight:600;margin:.5em 0}
 h2{font-size:1em;font-weight:600;color:var(--quiet);margin:1.6em 0 .5em}
@@ -26,7 +30,7 @@ button.main{background:var(--on);color:var(--on-text);width:100%;font-weight:600
 button.wide{width:100%}
 button.plain{background:none;color:var(--quiet)}
 button.bad{background:none;color:var(--bad)}
-:focus-visible{outline:2px solid var(--on);outline-offset:2px}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}
 .list{background:var(--card);border:1px solid var(--edge);border-radius:var(--r);overflow:hidden}
 .item{display:flex;align-items:center;gap:4px;border-top:1px solid var(--line);padding-right:6px;min-height:54px}
 .item:first-child{border-top:0}
@@ -35,13 +39,13 @@ button.bad{background:none;color:var(--bad)}
 .item .arrow{width:44px;padding:0;flex:none;background:none}
 .item .say{flex:1;padding:8px 8px 8px 14px}
 .go::after{content:"›";color:var(--quiet);font-size:1.3em}
-.lamp{width:16px;height:16px;border-radius:4px;flex:none;border:1px solid #6d8a86}.lamp.on{background:var(--on);border-color:var(--on)}.lamp.fault{background:#e0413a;border-color:#e0413a}
-.state{color:var(--quiet)}.state.on{color:var(--on);font-weight:600}.state.fault{color:var(--bad)}
+.lamp{width:16px;height:16px;border-radius:4px;flex:none;border:1px solid var(--quiet)}.lamp.on{background:var(--on);border-color:var(--go)}.lamp.fault{background:var(--fault);border-color:var(--fault)}
+.state{color:var(--quiet)}.state.on{color:var(--go);font-weight:600}.state.fault{color:var(--bad)}
 .quiet{color:var(--quiet);font-size:.93em}
 .warn{color:var(--bad)}
 .tick{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}
 .tick input{appearance:none;-webkit-appearance:none;width:28px;height:28px;min-height:0;flex:none;margin:0;border-radius:6px;background:var(--card);border:1px solid var(--edge);display:grid;place-content:center;cursor:pointer}
-.tick input:checked{background:var(--on);border-color:var(--on)}
+.tick input:checked{background:var(--on);border-color:var(--go)}
 .tick input:checked::after{content:"";width:7px;height:13px;border:solid var(--on-text);border-width:0 3px 3px 0;transform:rotate(45deg) translate(-1px,-1px)}
 .stack>*{margin:0 0 10px}
 .pair{display:flex;gap:10px}.pair>*{flex:1}#alarmrow select{flex:3}
@@ -50,14 +54,14 @@ button.bad{background:none;color:var(--bad)}
 .top h1{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #msg{position:fixed;left:16px;right:16px;bottom:16px;max-width:528px;margin:auto;padding:13px 16px;border-radius:var(--r);background:var(--ctl);box-shadow:0 4px 18px #000a}
 #msg:empty{display:none}
-#msg.err{background:#c4302b;color:#fff}
+#msg.err{background:var(--err);color:var(--err-text)}
 </style></head><body><div id=waves></div><main id=app><p class=quiet>Loading…</p></main>
 <div id=msg role=status></div>
 <script>
 const AT=location.pathname.replace(/\/$/,'');   // the page's private address: requests go to the same place
 // The same faint waves as the screen, as a picture that fills the window
 {let p='';for(let k=-1;k<47;k++){const n=k*1.5;let d='M';for(let x=0;x<=800;x+=10)d+=`${x} ${(n*13-60+34*Math.sin(x/118+n*.055)+20*Math.sin(x/61-n*.09)+x*.06).toFixed(1)} `;p+=`<path d="${d}"/>`}
-document.getElementById('waves').innerHTML=`<svg width="100%" height="100%" viewBox="0 0 800 850" preserveAspectRatio="xMidYMid slice" fill=none stroke=#7fb5ad stroke-width=1.3>${p}</svg>`}
+document.getElementById('waves').innerHTML=`<svg width="100%" height="100%" viewBox="0 0 800 850" preserveAspectRatio="xMidYMid slice" fill=none stroke=var(--wave) stroke-width=1.3>${p}</svg>`}
 let cfg=null,rev=0,saves=0,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,sense={},testUntil=0,alarmHold=0;
 const $=id=>document.getElementById(id),app=$('app');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -335,6 +339,7 @@ function live(){
 async function poll(){
   const n=saves;
   try{const s=await(await fetch(AT+'/api/state')).json();units=s.units;info=s;
+    if(s.mode&&s.mode!=document.documentElement.className)document.documentElement.className=localStorage.mode=s.mode;
     if(!cfg){cfg=s.config;rev=s.rev;show(hash())}
     // Changed on another phone: take it, unless something here isn't saved yet
     else if(s.rev!=rev&&n==saves&&!(saves%2)&&!orderTimer&&!leaving&&!$('rkind')&&(readForm(),!changed()))adopt(s);

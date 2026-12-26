@@ -104,6 +104,8 @@ Everything about the circuits is set from a phone, with no laptop or reflashing:
 5. Make the changes. They're saved when you leave each page. If the layout has been changed on another phone meanwhile, yours isn't saved: the page says so and shows the new one.
 6. When you've finished, tap the **X** on the screen. Wi-Fi turns off again. It also turns itself off after 15 minutes without the page being used.
 
+The page has the same colours as the screen: Light, Dark or Night.
+
 The setup page lists the circuits as the screen shows them: lights, then everything else, with arrows to change the order. Tap a circuit to change it:
 - **Name** and whether it's a light. Lights get a lightbulb and are kept together.
 - **Test** turns it on for 3 seconds without running its rules, to check what's wired to it. It's off for circuits that ask before switching.
