@@ -57,7 +57,7 @@ finish
 
 T=($@)
 rm -f $B/*.txt(N)
-[ $#T -gt 0 ] || T=(basic loss timer board clock alerts units sun keep night layout bypass wrap fixes failed live unit clash chtest sense supply clocktest can_su can_sc)
+[ $#T -gt 0 ] || T=(basic loss timer board clock alerts units sun keep night layout bypass wrap fixes failed live unit clash chtest buzzer sense supply clocktest can_su can_sc)
 for t in $T; do
     # "finished" is only written if the test got to its end, not if it crashed
     if [ -x $B/$t ]; then R=($B/$t); else R=($B/host $B $t); fi

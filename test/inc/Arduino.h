@@ -60,6 +60,11 @@ struct ESPc {
 extern ESPc ESP;
 inline void setCpuFrequencyMhz(int) {}
 inline void enableLoopWDT() {}
+inline bool ledcAttach(int, int, int) { return true; }
+inline bool ledcWrite(int, int duty) {
+    host_buzz(DEV, duty > 0);
+    return true;
+}
 inline void rgbLedWrite(int, int, int, int) {}
 enum { INPUT, OUTPUT, INPUT_PULLUP, LOW = 0, HIGH = 1 };
 void pinMode(int, int);

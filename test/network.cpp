@@ -38,7 +38,8 @@ struct Dev {
     void (*loop)();
     map<int, int> ui;
     string alert;
-    int wakes = 0;
+    int wakes = 0, beeps = 0;
+    bool buzz = false;
 };
 static Dev D[6];
 static uint32_t T = 1000;
@@ -124,6 +125,10 @@ static int rtcStop = 0, rstWhy = 1;
 EXP int host_rtc(int) { return rtcStop; }
 EXP int host_reset(int) { return rstWhy; }
 EXP void host_wake(int d) { D[d].wakes++; }
+EXP void host_buzz(int d, bool on) {
+    D[d].beeps += on;
+    D[d].buzz = on;
+}
 static void start(int d, bool su) {
     Dev &v = D[d];
     string src = V + (su ? "/su.dylib" : "/sc.dylib"),
@@ -1159,6 +1164,54 @@ int main(int a, char **v) {
         tap(4, 0, true);
         run(4000);
         ck(live(0, 0) && live(0, 1) && !live(1, 0), "its rules run again after a test");
+    }
+    if (t == "buzzer") {   // channel 9
+        auto beeps = [&](uint32_t ms) { int b = D[0].beeps; run(ms); return D[0].beeps - b; };
+        up();
+        ck(!D[0].beeps, "quiet at start-up");
+        static char js[9000];
+        sy<void (*)(char *, int)>(4, "sc_json")(js, 9000);
+        ck(strstr(js, "\"off\",\"off\",\"off\",\"off\",\"off\",\"off\",\"off\",\"off\",\"off\"]"), "setup page lists 9 channels");
+        bool ok = sy<bool (*)(int, int)>(4, "sc_test")(1, 9);
+        int n = beeps(8000);
+        ck(ok && n >= 5 && n <= 8 && !D[0].buzz && !beeps(3000), "Test beeps for 3 seconds, then stops", to_string(n) + " beeps");
+        run(5000);
+        string j = "{\"title\":\"K\",\"circuits\":[{\"name\":\"Horn\",\"unit\":1,\"ch\":9},{\"name\":\"A\",\"unit\":1,\"ch\":1,\"with\":[\"1.9\"]}]}";
+        apply(4, j.c_str());
+        run(2500);
+        tap(4, 0, true);
+        run(3000);
+        n = beeps(5000);
+        ck(st(4, 0) == 1 && n >= 9 && n <= 11, "as a switch: on, two beeps a second", to_string(n) + " in 5 s");
+        ck(!live(0, 0), "and no relay moves");
+        tap(4, 0, false);
+        run(1000);
+        ck(st(4, 0) == 0 && !D[0].buzz && !beeps(3000), "off: silent");
+        tap(4, 1, true);
+        run(3000);
+        ck(live(0, 0) && st(4, 0) == 1 && beeps(2000) > 2, "a rule can sound it");
+        power(0, false);
+        D[0].buzz = false;
+        run(3000);
+        power(0, true);
+        run(5000);
+        ck(live(0, 0) && !beeps(3000) && st(4, 0) == 0, "power cut: relay back on, buzzer off", SN[st(4, 0)]);
+        auto plot = [&](int ch, bool on) { sy<void (*)(int, int, int, bool)>(4, "sc_plotter")(sy<int (*)()>(0, "su_addr")(), 1, ch, on); };
+        plot(9, true);
+        run(2000);
+        ck(beeps(2000) > 2 && st(4, 0) == 1, "a chartplotter can switch it on");
+        D[0].i2c = false;
+        run(6000);
+        ck(beeps(2000) > 2 && st(4, 0) == 1 && st(4, 1) == 2, "relay board dead: the buzzer still works", SN[st(4, 0)]);
+        plot(9, false);
+        run(1500);
+        ck(!beeps(3000) && st(4, 0) == 0, "and off again");
+        D[0].i2c = true;
+        run(3000);
+        acks.clear();
+        plot(10, true);
+        run(1500);
+        ck(!beeps(2000) && !acks.empty(), "channel 10: refused");
     }
     if (t == "sense") {
         auto sense = [&](int u, int m) { return sy<bool (*)(int, int)>(4, "sc_sense")(u, m); };

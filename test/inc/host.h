@@ -18,6 +18,7 @@ EXP void host_ui(int dev, int i, int st);
 EXP void host_alert(int dev, const char *t);
 EXP uint32_t host_epoch();
 EXP void host_wake(int dev);
+EXP void host_buzz(int dev, bool on);
 extern "C" int DEV;
 typedef std::map<std::string, std::string> Store;
 EXP int host_rtc(int dev);
