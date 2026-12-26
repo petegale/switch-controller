@@ -1,4 +1,5 @@
 #include "units.h"
+#include "unit_settings.h"
 #include "rules.h"
 #include "alerts.h"
 #include "sun_off.h"
@@ -252,7 +253,7 @@ void on_status(const tN2kMsg &msg) {
     refresh_states();
 }
 
-void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value, uint8_t value2) {
+void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value, uint8_t value2, uint16_t count) {
     tN2kMsg msg;
     msg.SetPGN(PGN_SETTINGS);
     msg.Priority = 6;
@@ -262,8 +263,7 @@ void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t val
     msg.AddByte(instance);
     msg.AddByte(value);
     msg.AddByte(value2);
-    msg.AddByte(0xFF);
-    msg.AddByte(0xFF);
+    msg.Add2ByteUInt(count);
     NMEA2000.SendMsg(msg);
 }
 
@@ -281,6 +281,18 @@ void on_settings(const tN2kMsg &msg) {
         }
         u->reasonAt = stamp(millis());
         refresh_states();
+        return;
+    }
+    if (type == SCREEN_ALARM && msg.DataLen >= 8) {
+        i = 4;
+        uint8_t unit = msg.GetByte(i), ch = msg.GetByte(i);
+        on_screen_alarm(unit, ch, msg.Get2ByteUInt(i));
+        return;
+    }
+    if (type == SCREEN_SENSING && msg.DataLen >= 8) {
+        uint8_t unit = msg.GetByte(i), mask = msg.GetByte(i);
+        i = 6;
+        on_screen_sensing(unit, mask, msg.Get2ByteUInt(i));
         return;
     }
     if (type != SETTINGS_REPORT) return;

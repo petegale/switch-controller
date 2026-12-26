@@ -23,14 +23,14 @@ The switches then follow what the units report in PGN 127501, so they show the r
 These are drawn by the firmware's own code on a computer, at the 5" screen's size, with made-up readings.
 
 ## Download and flash
-Firmware, ready to flash (version 0.5.0). The code here is newer. Until the next release, these need [building from source](#build-from-source): night mode coming on by itself, **Leave it on** and the fault alarm.
+Firmware, ready to flash (version 0.6.0).
 
 Pick the file for your screen:
 - [switch-panel-4.3b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-4.3b.bin) for the ESP32-S3-Touch-LCD-4.3B
 - [switch-panel-5b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-5b.bin) for the ESP32-S3-Touch-LCD-5B
 
 All versions are on the [releases page](https://github.com/petegale/switch-controller/releases).
-Each switch unit needs its own firmware too: see the [switch unit](https://github.com/petegale/switch-bank-waveshare#download-and-flash). Its 0.3.0 switches fine with this screen, rules and timers included. But only 0.4.0 says why a circuit has faulted, marks bypassed circuits and ignores short dips in the supply, which 0.3.0 shows as faults.
+Each switch unit needs its own firmware too: see the [switch unit](https://github.com/petegale/switch-bank-waveshare#download-and-flash). Use 0.5.0 for the fault alarm. Older ones still switch, with rules and timers, but 0.3.0 doesn't say why a circuit has faulted or mark bypassed circuits, and shows short dips in the supply as faults.
 
 No software to install: use Chrome or Edge on a computer.
 1. Download the file for your board (above).
@@ -71,7 +71,7 @@ An alarm sounds for 30 seconds when a circuit is on but has no power, such as wh
 
 It starts as the switch unit's own buzzer. For something louder, wire a siren to a channel you aren't using and choose that channel under **More** on the setup page. It then sounds for faults on every switch unit. The switch units do all this themselves, so it works with this screen off. If the siren's unit isn't on the network, the others use their buzzers.
 
-It needs newer switch unit firmware than 0.4.0, and doesn't work for a channel with **Check for faults** unticked. Untick that for a channel with no sense wire, or it sets off the alarm whenever it's switched on.
+It needs switch unit firmware 0.5.0 or newer, and doesn't work for a channel with **Check for faults** unticked. Untick that for a channel with no sense wire, or it sets off the alarm whenever it's switched on.
 
 ## Battery and tanks
 Swipe left or right to move between the switches, the battery and the tanks. It goes round in a circle, and returns to the switches after 2 minutes without a touch.
@@ -107,7 +107,7 @@ Everything about the circuits is set from a phone, with no laptop or reflashing:
 The setup page lists the circuits as the screen shows them: lights, then everything else, with arrows to change the order. Tap a circuit to change it:
 - **Name** and whether it's a light. Lights get a lightbulb and are kept together.
 - **Test** turns it on for 3 seconds without running its rules, to check what's wired to it. It's off for circuits that ask before switching.
-- **Check for faults:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault. It then can't set off the fault alarm either. This is saved on the switch unit itself. It needs the switch unit firmware with saved sensing (PGN 61184); with older firmware it isn't shown.
+- **Check for faults:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault or set off the fault alarm.
 - **Rules**, below. They're listed on every circuit they involve.
 - **Remove from the screen.**
 
@@ -118,6 +118,11 @@ The setup page lists the circuits as the screen shows them: lights, then everyth
 The screen lays the switches out by itself: lights in one block with the bulb above the name, everything else in another. With too many circuits for every name to fit, long names are shortened with "...".
 
 The layout is saved in the screen's flash (`/panel.json`). Until one is saved, the screen uses the defaults in `src/circuits.h`. If a saved layout is ever lost, the switches show unit and channel numbers ("Unit 1.4") with a warning, until you load a backup.
+
+### Adding or replacing a switch unit
+Set its [ID jumpers](https://github.com/petegale/switch-bank-waveshare#setting-the-switch-unit-id) and connect it. A new unit needs an ID of its own. A replacement needs the same ID as the old one, and then works straight away.
+
+The screen keeps the units' settings (**Check for faults** and the fault alarm) and gives them to each unit it hears, whatever that unit had before. Two screens share them, and a new screen takes them from the units. Names and rules are in each screen's own layout.
 
 ## Rules
 Each circuit can have:
@@ -203,6 +208,7 @@ Buy and measure the connector and breather before ordering the prints, as the ho
 - `src/units.cpp`: the switch units heard on NMEA 2000, and each switch's state
 - `src/rules.cpp`: switching circuits, checking they switched, rules and timers
 - `src/sun_off.cpp`: the sunrise switch-off
+- `src/unit_settings.cpp`: the switch units' settings, and giving them to the units
 - `src/alerts.cpp`: the alerts and the press-and-hold card
 - `src/ui.cpp`: the switch screen, automatic layout, settings and the setup panel
 - `src/panel_config.cpp`: the saved layout (JSON in flash) and its checks

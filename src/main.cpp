@@ -19,9 +19,10 @@
 #include "units.h"
 #include "rules.h"
 #include "sun_off.h"
+#include "unit_settings.h"
 #include "alerts.h"
 
-#define FW_VERSION "0.5.0"   // sent to other devices on the network
+#define FW_VERSION "0.6.0"   // sent to other devices on the network
 
 // NMEA 2000: taps go out as PGN 127502 (Switch Bank Control) to the switch unit
 // whose bank instance matches the circuit's unit. The switches show what the
@@ -351,49 +352,6 @@ static void serial_commands() {
     }
 }
 
-bool panel_set_sensing(int unit, int mask, char *err, size_t errlen) {
-    Unit *u = (unit >= 0 && unit <= 252) ? unit_get(unit, false) : nullptr;
-    if (!unit_live(u)) { snprintf(err, errlen, "Switch unit %d isn't on the bus", unit); return false; }
-    if (mask < 0 || mask > 255) { snprintf(err, errlen, "Bad sensing value"); return false; }
-    send_settings_msg(u->addr, SET_SENSING, u->id, mask);
-    // Not shown as changed until the unit reports it back; ask again if that's lost
-    u->settingsKnown = false;
-    u->lastAsk = millis();
-    Log.printf("Sensing for unit %d set to %02X\n", unit, mask);
-    return true;
-}
-
-// Every unit is told: the one with the relay sounds it, and the others leave it to that one
-bool panel_set_alarm(int unit, int ch, char *err, size_t errlen) {
-    if (ch < 1 || ch > 9) { snprintf(err, errlen, "Bad channel"); return false; }
-    if (ch == 9) unit = 0xFF;   // each unit's own buzzer
-    else {
-        const Unit *u = unit >= 0 && unit <= 252 ? unit_get(unit, false) : nullptr;
-        if (!unit_live(u) || unit_dup(u)) { snprintf(err, errlen, "Switch unit %d isn't on the bus", unit); return false; }
-        if (!u->alarmCh || !(unit_channels(u) & (1u << (ch - 1)))) { snprintf(err, errlen, "Unit %d can't do that: its firmware is too old", unit); return false; }
-        CircuitRef ref = make_ref(unit, ch);
-        for (int i = 0; i < cfg.n; i++) {
-            const CircuitCfg &c = cfg.c[i];
-            bool used = make_ref(c.unit, c.ch) == ref;
-            for (int k = 0; k < c.n_off; k++) used |= c.off[k] == ref;
-            for (int k = 0; k < c.n_with; k++) used |= c.with[k] == ref;
-            if (used) { snprintf(err, errlen, "That channel is in use: %s", c.name); return false; }
-        }
-    }
-    int told = 0;
-    for (Unit &u : units) {
-        if (!u.used || !unit_live(&u) || !u.alarmCh) continue;
-        send_settings_msg(u.addr, SET_ALARM, u.id, unit, ch);
-        u.settingsKnown = false;   // it reports back; ask again if that's lost
-        u.lastAsk = millis();
-        told++;
-    }
-    if (!told) { snprintf(err, errlen, "No switch unit with a fault alarm is on the bus"); return false; }
-    if (ch == 9) Log.println("Fault alarm: the switch units' buzzers");
-    else Log.printf("Fault alarm: unit %d channel %d\n", unit, ch);
-    return true;
-}
-
 // ---------- settings ----------
 
 void on_settings_changed(int brightness, ScreenMode mode) {
@@ -477,6 +435,7 @@ void setup() {
     board_init();
     // The time and position first: they decide the colours to start in
     hist_begin();
+    unit_settings_begin();
     sun_begin();
     check_clock_battery();   // before the time is set, which clears the chip's record
     if (uint32_t t = board_rtc_read()) hist_set_time(t, "the clock chip");
@@ -513,6 +472,7 @@ void loop() {
         test_tick();
         update_battery();
         ask_settings();
+        check_unit_settings();
         ui_tick();
     }
 

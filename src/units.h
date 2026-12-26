@@ -76,5 +76,5 @@ void refresh_states();                     // update every button, then the aler
 // Messages
 void on_status(const tN2kMsg &msg);
 void on_settings(const tN2kMsg &msg);
-void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value, uint8_t value2 = 0xFF);
+void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value, uint8_t value2 = 0xFF, uint16_t count = 0xFFFF);
 void ask_settings();                       // ask units for their settings, if they haven't said
