@@ -67,11 +67,11 @@ To clear a fault, press and hold the switch and tap **Reset fault**. If the circ
 The mark also clears by itself when the circuit next comes on properly. If the cause isn't fixed, the fault comes back when you switch it on.
 
 ### Fault alarm
-An alarm sounds for 30 seconds when a circuit that's on loses power, such as when a fuse blows. Clearing the fault stops it sooner. A circuit that has no power when you switch it on only shows FAULT, as you're already looking at it.
+An alarm sounds for 30 seconds when a circuit is on but has no power, such as when its fuse blows or was already blown when it was switched on. It doesn't matter what switched it on. Clearing the fault stops it sooner.
 
 It starts as the switch unit's own buzzer. For something louder, wire a siren to a channel you aren't using and choose that channel under **More** on the setup page. It then sounds for faults on every switch unit. The switch units do all this themselves, so it works with this screen off. If the siren's unit isn't on the network, the others use their buzzers.
 
-It needs newer switch unit firmware than 0.4.0, and doesn't work for a channel with **Check for faults** unticked.
+It needs newer switch unit firmware than 0.4.0, and doesn't work for a channel with **Check for faults** unticked. Untick that for a channel with no sense wire, or it sets off the alarm whenever it's switched on.
 
 ## Battery and tanks
 Swipe left or right to move between the switches, the battery and the tanks. It goes round in a circle, and returns to the switches after 2 minutes without a touch.

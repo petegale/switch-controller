@@ -1245,7 +1245,14 @@ int main(int a, char **v) {
         int b0 = D[0].beeps;
         tap(4, 0, true);
         run(5000);
-        ck(st(4, 0) == 2 && D[0].beeps == b0, "tapped on with the fuse blown: shows FAULT, no alarm");
+        ck(st(4, 0) == 2 && D[0].beeps - b0 > 6, "switched on with the fuse already blown: sounds");
+        tap(4, 0, false);
+        run(1500);
+        ck(!beeps(0, 3000), "switched off again: stops");
+        sy<void (*)(int, int, int, bool)>(4, "sc_plotter")(sy<int (*)()>(0, "su_addr")(), 1, 1, true);
+        run(1000);
+        n = beeps(0, 40000);
+        ck(n > 50 && n < 62 && !beeps(0, 5000), "the same from a chartplotter: 30 s, once", to_string(n));
         good(0, 0, 0);
         fuse(0, 0, false);
         run(3000);

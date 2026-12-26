@@ -247,7 +247,7 @@ function morePage(){
     <h2>Night mode</h2>${tick('autonight','Turn on when it gets dark',info.night)}
     <p class=quiet>It goes back at sunrise. To change it for one night, use the screen's settings.</p>
     <h2>Fault alarm</h2><div id=alarmrow></div>
-    <p class=quiet>Sounds for 30 seconds when a circuit that's on loses power. Resetting the fault stops it sooner. For an external alarm, choose the channel it's wired to.</p>
+    <p class=quiet>Sounds for 30 seconds when a circuit is on but has no power. Resetting the fault stops it sooner. For an external alarm, choose the channel it's wired to.</p>
     <h2>Test data</h2>${tick('testdata','Show made-up battery and tank readings',info.test)}
     <p class=quiet>For trying the battery and tank pages. The screen shows an alert while it's on.</p>
     <h2>Backup</h2><div class=stack><button class=wide data-download>Download the layout</button>
