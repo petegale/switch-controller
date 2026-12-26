@@ -1,0 +1,90 @@
+ONE-PIECE CASE - PARTS LIST
+For the Waveshare ESP32-S3-Touch-LCD-5B. Only the parts of the case itself.
+Prices from supplier listings, 26 December 2026. They change, so check
+before you order. Delivery isn't included. Fixings include spares.
+
+
+CASE
+
+1. One-piece case, one_piece.stl, PA12-HP nylon (MJF)
+   Qty:       1
+   Supplier:  JLC3DP
+   Price:     about $30
+   URL:       https://jlc3dp.com
+
+2. M12 5-pin male panel connector, A-coded, PG9, with wires
+   Qty:       1
+   Supplier:  RS, stock no. 877-1154
+   Price:     £11.19 ex VAT
+   URL:       https://uk.rs-online.com/web/p/industrial-circular-connectors/8771154
+   Note:      Buy and measure this and the breather before ordering
+              the print, as the holes are sized for them.
+
+3. M12 x 1.5 breather with nut, Amphenol VENT-PS1YBK-N8001
+   Qty:       1
+   Supplier:  RS, stock no. 174-9496
+   Price:     £3.92 ex VAT
+   URL:       https://uk.rs-online.com/web/p/enclosure-accessories/1749496
+
+
+HOLDS THE SCREEN IN
+
+4. M2.5 x 8 pan head Torx T8 screw, ISO 14583, A4 stainless
+   Qty:       6 (4 needed)
+   Supplier:  Accu, SHP-M2.5-8-V2-A4
+   Price:     not confirmed, about £0.25 each
+   URL:       https://www.accu.co.uk/torx-pan-head-screws/475334-SHP-M2-5-8-V2-A4
+
+5. M2.5 neoprene sealing washer, 6 mm across, 1 mm thick
+   Qty:       6 (4 needed)
+   Supplier:  Rubber Washers, ref W0421
+   Price:     £0.43 (check if that's each or a pack)
+   URL:       http://www.rubberwashers.co.uk/M2_M36_Rubber_Washers/M2_M2.5_Rubber_%20Washers
+   Note:      One under each screw's head, to keep water out. Don't use
+              any wider than 6.5 mm: the recess is 7 mm.
+
+6. Closed-cell silicone foam sheet, 2 mm, plain, soft
+   Qty:       1 piece, at least 200 x 150 mm
+   Supplier:  Viking Extrusions, VGD10SH (their softest)
+   Price:     on request
+   URL:       https://www.vikingextrusions.co.uk/shop/silicone-sponge-sheet/general-purpose-silicone-sponge-sheet/
+   Note:      For both gaskets: under the glass, and between the rim
+              and the panel. For the glass, cut strips 3 mm wide at the
+              sides and 5 mm at the top and bottom.
+              Ask if they make this grade in 2 mm. If not, VGD16SH.
+              Or buy a 1 x 1 m sheet from TYM, listed at $78 ex VAT:
+              https://tym.co.uk/products/silicone-sponge-sheet-black
+
+
+TO MOUNT IT IN A PANEL
+
+7. M3 pan head Torx T10 screw, ISO 14583, A4 stainless
+   Qty:       6 (4 needed)
+   Supplier:  Accu, SHP-M3-16-V2-A4 is the 16 mm version
+   Price:     £0.08 to £0.89 each, less the more you buy
+   URL:       https://www.accu.co.uk/torx-pan-head-screws/475372-SHP-M3-16-V2-A4
+   Note:      Length: the panel's thickness plus 12 mm. That's 16 mm
+              for a 4 mm panel, 25 mm for 10 mm, 30 mm for 18 mm.
+              The price is for the 14 mm version.
+
+8. M3 hex nut, DIN 934, A4 stainless
+   Qty:       6 (4 needed)
+   Supplier:  Accu, HPN-M3-A4
+   Price:     £0.02 to £0.78 each, less the more you buy
+   URL:       https://www.accu.co.uk/hexagon-nuts/7907-HPN-M3-A4
+
+9. M3 x 7 flat washer, DIN 125 form A, A4 stainless
+   Qty:       6 (4 needed)
+   Supplier:  Accu, HPW-M3-A4
+   Price:     £0.01 to £0.78 each, less the more you buy
+   URL:       https://www.accu.co.uk/metric-flat-washers/72508-HPW-M3-A4
+
+
+TO MOUNT IT IN A U BRACKET (instead of items 7 to 9)
+
+10. M5 heat-set insert, 9.5 mm long, brass, for a 6.4 mm hole
+   Qty:       1 pack of 100 (2 needed)
+   Supplier:  Shop4Fasteners, 1506-010
+   Price:     £9.45 a pack
+   URL:       https://shop4fasteners.co.uk/heat-ultrasonic-threaded-inserts-brass-m5-x-9-53mm.html
+   Note:      Buy the M5 bolts to suit the bracket.

@@ -181,7 +181,7 @@ The screen drops in from the front. Four screws through the back go into the boa
 - [`one_piece.stl`](case/one_piece.stl): 139 x 100 mm. Print it in PA12 nylon (MJF).
 - [`one_piece.step`](case/one_piece.step): the same, to open in a CAD program.
 - [`one_piece.py`](case/one_piece.py): the design itself, with its sizes at the top. Change them and run it to make both files again.
-- [`BOM.txt`](case/BOM.txt): the end lists what's different from the two-part case.
+- [`BOM_one_piece.txt`](case/BOM_one_piece.txt): everything to buy, with suppliers and prices from December 2026.
 
 Putting it together:
 1. Leave the backing paper on the tape around the back of the glass. Without it, the screen sticks in.
@@ -201,7 +201,7 @@ Waveshare's 3D model shows the touch cable bulging about 1.5 mm into the rim, on
 The files are in [`case`](case):
 - [`rim.stl`](case/rim.stl): the front rim that holds the screen, 139 x 100 mm. Print it in PA12 nylon (MJF).
 - [`rear_case.stl`](case/rear_case.stl): the back, 131 x 92 mm. Print it in 9600 resin (SLA).
-- [`BOM.txt`](case/BOM.txt): everything to buy, with suppliers and prices from December 2026.
+- [`BOM_two_part.txt`](case/BOM_two_part.txt): everything to buy, with suppliers and prices from December 2026.
 
 Buy and measure the connector and breather before ordering the prints, as the holes are sized for them.
 
@@ -229,7 +229,7 @@ Buy and measure the connector and breather before ordering the prints, as the ho
 - `src/board.cpp`: screen, touch and backlight set-up. Both boards share pins; only the screen size and timings differ.
 - `src/n2k_twai.cpp`: the CAN driver, shared with the switch unit firmware
 - `test/`: the tests
-- `case/`: the two cases for the 5" screen, and their parts list
+- `case/`: the two cases for the 5" screen, and their parts lists
 
 ## Not tested yet
 Both screens run on the bench with a real switch unit. These haven't been tried yet:
