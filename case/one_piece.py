@@ -20,13 +20,12 @@ USB = (-0.5, 11.6)                # the USB socket sticks out past the display: 
 TOUCH_CABLE = (39.2, 16, -40.9)   # it bulges below the display: middle, width and how far down
 
 # Same as the two-part case, so they swap: the panel's hole and screws, connector and breather
-RIM_FRONT = 5.5
+RIM, RIM_FRONT = (139, 100), 5.5
 BODY, BACK = (131, 92), -17.3
-PANEL_SCREWS = [(x, y) for x in (-65.8, 65.8) for y in (-46.3, 46.3)]
+PANEL_SCREWS = [(x, y) for x in (-65.6, 65.6) for y in (-46.1, 46.1)]
 CONNECTOR, BREATHER = (-3, 22, 15.5), (-33, 21, 12.2)
 
-RIM = (142, 103)                  # room for the screw heads below
-PAN_HEAD = (6.4, 2.4)             # M3 pan head: its recess's width and depth. Flat, so it can't split the rim
+PAN_HEAD = (6, 1)                 # M3 pan head: its recess's width and depth. Flat, so it can't split the rim
 INSERT = (6.4, 11)                # M5 heat-set insert, 9.5 long: its hole's width and depth
 LUG, LUG_BACK = 16, 6.5           # width and thickness, and how far behind the case the insert is
 NAME = "Kelpie custom"
@@ -51,8 +50,8 @@ ledge = RIM_FRONT - GLASS[2] - FOAM_GAP
 floor = BACK + WALL
 post = RIM_FRONT - STANDOFF_DEPTH
 
-case = box(*RIM, RIM_FRONT, 0, 6).faces(">Z").edges().fillet(0.8)
-case = case.union(box(*BODY, 1, BACK, 7).faces("<Z").edges().fillet(1.2))
+case = box(*RIM, RIM_FRONT, 0, 4).faces(">Z").edges().fillet(0.4)
+case = case.union(box(*BODY, 1, BACK, 8).faces("<Z").edges().fillet(1.2))
 case = case.cut(box(GLASS[0] + 2 * POCKET, GLASS[1] + 2 * POCKET, 9, ledge, 4 + POCKET))
 case = case.cut(box(OPENING[0], OPENING[1], 9, -1, 0.8, OPENING[2]))
 case = case.cut(cq.Workplane().box(4, USB[1], 14).translate((60.1, USB[0], 4)))
@@ -60,7 +59,7 @@ case = case.cut(cq.Workplane().box(TOUCH_CABLE[1], 5, 14).translate((TOUCH_CABLE
 
 # Hollow behind the ledge, which slopes out to the walls
 inside = [BODY[0] - 2 * WALL, BODY[1] - 2 * WALL]
-case = case.cut(box(*inside, -3, floor, 4).faces("<Z").edges().fillet(1.5))
+case = case.cut(box(*inside, -3, floor, 5).faces("<Z").edges().fillet(1.5))
 case = case.cut(cq.Workplane().workplane(offset=-3.01).rect(*inside).workplane(offset=3.01)
                 .center(0, OPENING[2]).rect(OPENING[0], OPENING[1]).loft())
 

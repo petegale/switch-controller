@@ -163,7 +163,7 @@ Fewer parts and no glue, so the screen comes out again. It mounts in a panel, or
 
 The screen drops in from the front. Four screws through the back go into the board's stand-offs and pull the glass down onto a foam gasket. To reach the USB socket or SD card, undo those four screws and lift the screen out.
 
-- [`one_piece.stl`](case/one_piece.stl): 142 x 103 mm. Print it in PA12 nylon (MJF).
+- [`one_piece.stl`](case/one_piece.stl): 139 x 100 mm. Print it in PA12 nylon (MJF).
 - [`one_piece.step`](case/one_piece.step): the same, to open in a CAD program.
 - [`one_piece.py`](case/one_piece.py): the design itself, with its sizes at the top. Change them and run it to make both files again.
 - [`BOM.txt`](case/BOM.txt): the end lists what's different from the two-part case.
