@@ -27,7 +27,8 @@ CONNECTOR, BREATHER = (-3, 22, 15.5), (-33, 21, 12.2)
 
 PAN_HEAD = (6, 1)                 # M3 pan head: its recess's width and depth. Flat, so it can't split the rim
 INSERT = (6.4, 11)                # M5 heat-set insert, 9.5 long: its hole's width and depth
-LUG, LUG_BACK = 16, 6.5           # width and thickness, and how far behind the case the insert is
+LUG = (12, 12.5)                  # width, and length along the insert
+LUG_BACK = 4                      # how far behind the case the insert's middle is
 NAME = "Kelpie custom"
 
 WALL = 3
@@ -73,8 +74,8 @@ for x, y in PANEL_SCREWS:
 # The lugs are solid and outside the sealed part, so the inserts can't leak
 for side in (-1, 1):
     face = cq.Workplane(cq.Plane((side * BODY[0] / 2, 0, BACK - LUG_BACK), (0, 1, 0), (-side, 0, 0)))
-    lug = face.circle(LUG / 2).extrude(LUG)
-    foot = cq.Workplane().box(LUG, LUG, LUG_BACK + 1.5).translate((side * (BODY[0] - LUG) / 2, 0, BACK - LUG_BACK / 2 + 0.75))
+    lug = face.circle(LUG[0] / 2).extrude(LUG[1])
+    foot = cq.Workplane().box(LUG[1], LUG[0], LUG_BACK + 1.5).translate((side * (BODY[0] - LUG[1]) / 2, 0, BACK - LUG_BACK / 2 + 0.75))
     case = case.union(lug.union(foot)).cut(face.circle(INSERT[0] / 2).extrude(INSERT[1]))
 
 case = case.cut(cyl(*CONNECTOR, 0, BACK - 1)).cut(cyl(*BREATHER, 0, BACK - 1))
