@@ -69,7 +69,7 @@ The mark also clears by itself when the circuit next comes on properly. If the c
 ### Fault alarm
 An alarm sounds for 30 seconds when a circuit is on but has no power, such as when its fuse blows or was already blown when it was switched on. It doesn't matter what switched it on. Clearing the fault stops it sooner.
 
-It starts as the switch unit's own buzzer. For something louder, wire a siren to a channel you aren't using and choose that channel under **More** on the setup page. It then sounds for faults on every switch unit. The switch units do all this themselves, so it works with this screen off. If the siren's unit isn't on the network, the others use their buzzers.
+It starts as the switch unit's own buzzer. For something louder, wire a siren to a channel you aren't using and choose that channel under **More** on the setup page. It then sounds for faults on every switch unit, and a unit you add later uses it too. The switch units do all this themselves, so it works with this screen off. If the siren's unit isn't on the network, the others use their buzzers.
 
 It needs newer switch unit firmware than 0.4.0, and doesn't work for a channel with **Check for faults** unticked. Untick that for a channel with no sense wire, or it sets off the alarm whenever it's switched on.
 

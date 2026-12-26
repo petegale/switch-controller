@@ -1381,6 +1381,118 @@ int main(int a, char **v) {
         run(5000);
         ck(D[1].beeps - b1 > 6 && D[0].beeps == b && !live(1, 5), "and unit 2's own buzzer does it");
     }
+    if (t == "share") {   // every unit uses the same fault alarm: a new unit takes it from the others
+        auto set = [&](int u, int c) { return sy<bool (*)(int, int)>(4, "sc_alarm")(u, c); };
+        auto json = [&] { static char js[9000]; sy<void (*)(char *, int)>(4, "sc_json")(js, 9000); return string(js); };
+        auto n = [&](int u, int c) {   // how many units say this is the alarm
+            string js = json(), w = "\"alarm\":{\"unit\":" + to_string(u) + ",\"ch\":" + to_string(c) + "}";
+            int k = 0;
+            for (size_t i = 0; (i = js.find(w, i)) != string::npos; i++) k++;
+            return k;
+        };
+        auto good = [&](int i, int d, int c) { D[d].fuse[c] = true; tap(4, i, false); run(2500); tap(4, i, true); run(2500); };
+        start(0, true);   // one unit, ID 1
+        start(4, false);
+        run(12000);
+        apply(4, "{\"title\":\"K\",\"circuits\":[{\"name\":\"Old\",\"unit\":1,\"ch\":1}]}");
+        run(2500);
+        ck(set(1, 3), "one unit: channel 3 chosen");
+        run(2000);
+        start(1, true);   // a new one, ID 2, with nothing set up
+        run(3000);
+        ck(n(1, 3) == 2, "a new unit takes it, before anything is set up", to_string(n(1, 3)) + " of 2");
+        apply(4, "{\"title\":\"K\",\"circuits\":[{\"name\":\"New\",\"unit\":2,\"ch\":1}]}");
+        run(2500);
+        good(0, 1, 0);
+        int b = D[1].beeps;
+        D[1].fuse[0] = false;
+        run(5000);
+        ck(live(0, 2) && D[1].beeps == b, "fault on the new unit: unit 1's siren sounds, and no buzzer");
+        good(0, 1, 0);
+        ck(!live(0, 2), "power back: quiet");
+
+        D[1].on = false;
+        run(3000);
+        ck(set(0, 9), "back to the buzzers with unit 2 off");
+        run(2000);
+        start(1, true);
+        run(4000);
+        ck(n(255, 9) == 2, "it takes the change when it comes back", to_string(n(255, 9)) + " of 2");
+        good(0, 1, 0);
+        b = D[1].beeps;
+        D[1].fuse[0] = false;
+        run(5000);
+        ck(D[1].beeps - b > 6 && !live(0, 2), "and beeps for its own fault");
+        good(0, 1, 0);
+
+        // The other way round: the older unit's choice doesn't come back with it
+        ck(set(1, 5), "unit 1 channel 5");
+        run(2000);
+        D[0].on = false;
+        run(3000);
+        ck(set(2, 6), "moved to unit 2 with unit 1 off");
+        run(2000);
+        start(0, true);
+        run(4000);
+        ck(n(2, 6) == 2, "unit 1 gives way", to_string(n(2, 6)) + " of 2");
+
+        // Everything off and on, and no screen
+        D[4].on = false;
+        power(0, false);
+        power(1, false);
+        run(3000);
+        power(1, true);
+        run(500);
+        power(0, true);
+        run(8000);
+        start(4, false);
+        run(12000);
+        ck(n(2, 6) == 2, "kept through a power cut", to_string(n(2, 6)) + " of 2");
+
+        // Messages lost when it joins
+        int lost = 0;
+        drop = [&](int, const Fr &f) { return pgnOf(f.id) == 61184 && lost++ < 6; };
+        D[0].store.clear();
+        D[0].on = false;
+        run(500);
+        start(0, true);
+        run(25000);
+        drop = nullptr;
+        ck(lost >= 6 && n(2, 6) == 2, "first messages lost: still takes it", to_string(n(2, 6)) + " of 2");
+
+        // A new unit with the jumpers not set yet has the same ID as unit 1
+        ck(set(1, 5), "unit 1 channel 5 again");
+        run(2000);
+        D[2].store.clear();
+        start(2, true);
+        *(int *)dlsym(D[2].h, "DEV") = 2;
+        run(15000);
+        ck(n(1, 5) == 2, "a third unit with unit 1's ID changes nothing", to_string(n(1, 5)));
+        D[2].on = false;
+        run(12000);
+        D[2].store["p:n2k:id"] = string(1, (char)3);
+        start(2, true);
+        *(int *)dlsym(D[2].h, "DEV") = 2;
+        run(4000);
+        ck(n(1, 5) == 3, "given its own ID: takes the alarm", to_string(n(1, 5)) + " of 3");
+
+        // Changed more times than the count goes to
+        int wrong = 0;
+        for (int k = 0; k < 140; k++) {
+            set(1, k & 1 ? 5 : 6);
+            run(700);
+            wrong += n(1, k & 1 ? 5 : 6) != 3;
+        }
+        ck(!wrong, "140 changes: all three always agree", to_string(wrong) + " wrong");
+        int sent = 0;
+        drop = [&](int k, const Fr &f) { sent += k == 5 && pgnOf(f.id) == 61184; return false; };
+        start(5, false);
+        run(15000);
+        sent = 0;
+        run(60000);
+        drop = nullptr;
+        ck(sent >= 15 && sent <= 20, "and then only a report each every 10 s", to_string(sent) + " a minute");
+    }
     if (t == "sense") {
         auto sense = [&](int u, int m) { return sy<bool (*)(int, int)>(4, "sc_sense")(u, m); };
         up();
