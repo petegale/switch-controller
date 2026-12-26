@@ -23,7 +23,7 @@ The switches then follow what the units report in PGN 127501, so they show the r
 These are drawn by the firmware's own code on a computer, at the 5" screen's size, with made-up readings.
 
 ## Download and flash
-Firmware, ready to flash (version 0.5.0).
+Firmware, ready to flash (version 0.5.0). The code here is newer. Until the next release, these need [building from source](#build-from-source): night mode coming on by itself, **Leave it on** and the fault alarm.
 
 Pick the file for your screen:
 - [switch-panel-4.3b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-4.3b.bin) for the ESP32-S3-Touch-LCD-4.3B
@@ -47,6 +47,7 @@ Flashing this way keeps the circuit layout and the history. It resets everything
 | Switch | Meaning | Tap |
 |---|---|---|
 | Green | On | switches off |
+| Green, BYPASS | switched off, but still live: its bypass fuse is fitted, or the relay is stuck on | sends off, but the power stays on |
 | Grey | Off | switches on |
 | Red with stripes, ⚠ FAULT | switched on, but the output isn't live: fuse blown, no supply or relay failed | switches off |
 | Grey with a red outline, ⚠ FAULT | off now, but it faulted when last on | switches on |
@@ -106,11 +107,11 @@ Everything about the circuits is set from a phone, with no laptop or reflashing:
 The setup page lists the circuits as the screen shows them: lights, then everything else, with arrows to change the order. Tap a circuit to change it:
 - **Name** and whether it's a light. Lights get a lightbulb and are kept together.
 - **Test** turns it on for 3 seconds without running its rules, to check what's wired to it. It's off for circuits that ask before switching.
-- **Check for faults:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault. This is saved on the switch unit itself. It needs the switch unit firmware with saved sensing (PGN 61184); with older firmware it isn't shown.
+- **Check for faults:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault. It then can't set off the fault alarm either. This is saved on the switch unit itself. It needs the switch unit firmware with saved sensing (PGN 61184); with older firmware it isn't shown.
 - **Rules**, below. They're listed on every circuit they involve.
 - **Remove from the screen.**
 
-**Add a circuit** lists the channels not in use. **Battery monitor**, **Your Wi-Fi** and **More** (title, night mode, fault alarm, test data and backup) are below that. A backup is useful when replacing a screen.
+**Add a circuit** lists the channels not in use, leaving out one chosen as the fault alarm. **Battery monitor**, **Your Wi-Fi** and **More** (title, night mode, fault alarm, test data and backup) are below that. A backup is useful when replacing a screen.
 
 **Your Wi-Fi** joins the screen to your home or boat network, so the phone keeps its internet while you use the setup page. It's also how the screen gets updates and the time from the internet.
 
@@ -147,7 +148,7 @@ Once the screen is on your Wi-Fi, it takes updates with `espota.py` (it's in the
 Telnet isn't encrypted, so anyone on the same network could see its password and use the log, but not send an update. Only use it on a network you trust.
 
 ### Tests
-`test/run.sh` runs the firmware of the touchscreen and the switch units together on a computer, on a pretend NMEA 2000 network with pretend relays and fuses. It checks taps, rules, timers, faults, alerts and lost messages in about 10 seconds. It works on a Mac and on Linux, with zsh and clang. It needs one build of `lcd_5b` first (for the libraries) and the [switch unit's project](https://github.com/petegale/switch-bank-waveshare) next to this one.
+`test/run.sh` runs the firmware of the touchscreen and the switch units together on a computer, on a pretend NMEA 2000 network with pretend relays and fuses. It checks taps, rules, timers, faults, the fault alarm, alerts and lost messages in about 10 seconds. It works on a Mac and on Linux, with zsh and clang. It needs one build of `lcd_5b` first (for the libraries) and the [switch unit's project](https://github.com/petegale/switch-bank-waveshare) next to this one.
 
 GitHub builds both screens' firmware and runs the tests, on Linux and on a Mac, every time something is pushed to `main`.
 
@@ -213,7 +214,7 @@ Buy and measure the connector and breather before ordering the prints, as the ho
 - `src/sun.cpp`: sunrise times
 - `src/net.cpp`: your Wi-Fi, updates and the log over Wi-Fi
 - `src/web.cpp` and `src/web_page.h`: the Wi-Fi access point and the setup page
-- `src/unit_msg.h`: the settings message shared with the switch units (PGN 61184)
+- `src/unit_msg.h`: the settings and fault messages shared with the switch units (PGN 61184)
 - `src/panel_font_*.c`: Montserrat Medium, and SemiBold (`bold`) for switch names and tags
 - `src/bulb_icon.c` and `src/warn_icon_*.c`: the lightbulb and warning triangle
 - `src/waves.cpp`: the faint wave lines behind the pages
@@ -225,7 +226,8 @@ Buy and measure the connector and breather before ordering the prints, as the ho
 ## Not tested yet
 Both screens run on the bench with a real switch unit. These haven't been tried yet:
 - on the boat, with real loads and a chartplotter on the network
-- a sunrise switch-off with a position from a real chartplotter
+- a sunrise switch-off, or night mode coming on, with a position from a real chartplotter
+- the fault alarm with a real blown fuse, or with a siren
 - unplugging the network cable, tapping a switch and plugging it back in: nothing should switch by itself
 
 Known problems are in the [issues](https://github.com/petegale/switch-controller/issues).
