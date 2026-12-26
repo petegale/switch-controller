@@ -65,6 +65,12 @@ EXP bool sc_test(int unit, int ch) {
     if (!ok) host_log(DEV, e);
     return ok;
 }
+EXP bool sc_alarm(int unit, int ch) {
+    char e[128] = "";
+    bool ok = panel_set_alarm(unit, ch, e, 128);
+    if (!ok) host_log(DEV, e);
+    return ok;
+}
 EXP bool sc_sense(int unit, int mask) {
     char e[128] = "";
     bool ok = panel_set_sensing(unit, mask, e, 128);

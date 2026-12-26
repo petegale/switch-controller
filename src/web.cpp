@@ -129,6 +129,9 @@ static void handle() {
     if (u == "/api/sense") {
         bool ok = panel_set_sensing(d["unit"] | -1, d["mask"] | -1, err, sizeof(err));
         reply(ok, err);
+    } else if (u == "/api/alarm") {
+        bool ok = panel_set_alarm(d["unit"] | -1, d["ch"] | -1, err, sizeof(err));
+        reply(ok, err);
     } else if (u == "/api/test") {
         bool ok = panel_test_channel(d["unit"] | -1, d["ch"] | -1, err, sizeof(err));
         reply(ok, err);

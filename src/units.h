@@ -35,6 +35,7 @@ struct Unit {
     bool settingsKnown;
     uint8_t sense;
     bool jumper;
+    uint8_t alarmUnit, alarmCh;  // the fault alarm it uses; channel 0 = its firmware has none
     uint32_t lastAsk;
     uint32_t onSince[MAX_CH];    // when each channel came on, for timers (0 = off)
     uint32_t sawOn;              // channels seen coming on (else already on when first heard, so onSince is a guess)
@@ -59,6 +60,7 @@ Unit *unit_get(uint8_t id, bool create);   // nullptr if it's not known and crea
 bool unit_live(const Unit *u);             // heard lately
 bool unit_dup(const Unit *u);              // two units with this ID
 bool board_lost(const Unit *u, int ch);
+bool is_alarm(int unit, int ch);           // the relay used as the fault alarm
 uint32_t unit_channels(const Unit *u);     // a bit for each channel it has
 int highest_channel(uint32_t mask);
 
@@ -74,5 +76,5 @@ void refresh_states();                     // update every button, then the aler
 // Messages
 void on_status(const tN2kMsg &msg);
 void on_settings(const tN2kMsg &msg);
-void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value);
+void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value, uint8_t value2 = 0xFF);
 void ask_settings();                       // ask units for their settings, if they haven't said

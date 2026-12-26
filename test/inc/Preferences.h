@@ -21,6 +21,8 @@ struct Preferences {
     template <class T> void p(const char *n, T v) { s()[k(n)] = std::string((char *)&v, sizeof v); }
     uint8_t getUChar(const char *n, uint8_t d = 0) { return g(n, d); }
     void putUChar(const char *n, uint8_t v) { p(n, v); }
+    uint16_t getUShort(const char *n, uint16_t d) { return g(n, d); }
+    void putUShort(const char *n, uint16_t v) { p(n, v); }
     int getInt(const char *n, int d) { return g(n, d); }
     void putInt(const char *n, int v) { p(n, v); }
     bool getBool(const char *n, bool d) { return g(n, d); }

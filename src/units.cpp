@@ -38,6 +38,11 @@ bool board_lost(const Unit *u, int ch) {
     return u && ch <= 8 && !(u->avail & (1u << (ch - 1))) && u->reason[ch - 1] == FR_RELAY_BOARD;
 }
 
+bool is_alarm(int unit, int ch) {
+    const Unit *u = unit >= 0 && unit <= 252 ? unit_get(unit, false) : nullptr;
+    return u && ch <= 8 && u->alarmCh == ch && u->alarmUnit == unit;
+}
+
 // The channels the unit has, whether or not it can say what they're doing
 uint32_t unit_channels(const Unit *u) {
     uint32_t m = u->avail;
@@ -247,7 +252,7 @@ void on_status(const tN2kMsg &msg) {
     refresh_states();
 }
 
-void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value) {
+void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t value, uint8_t value2) {
     tN2kMsg msg;
     msg.SetPGN(PGN_SETTINGS);
     msg.Priority = 6;
@@ -256,7 +261,7 @@ void send_settings_msg(uint8_t dest, uint8_t type, uint8_t instance, uint8_t val
     msg.AddByte(type);
     msg.AddByte(instance);
     msg.AddByte(value);
-    msg.AddByte(0xFF);
+    msg.AddByte(value2);
     msg.AddByte(0xFF);
     msg.AddByte(0xFF);
     NMEA2000.SendMsg(msg);
@@ -285,6 +290,8 @@ void on_settings(const tN2kMsg &msg) {
     u->addr = msg.Source;
     u->sense = msg.GetByte(i);
     u->jumper = msg.GetByte(i) & 1;
+    u->alarmUnit = u->alarmCh = 0;
+    if (msg.DataLen >= 8 && msg.Data[7] != 0xFF) { u->alarmUnit = msg.GetByte(i); u->alarmCh = msg.GetByte(i); }
     if (!u->settingsKnown) Log.printf("Switch unit %u: sensing %02X%s\n", instance, u->sense, u->jumper ? ", sense-off jumper fitted" : "");
     u->settingsKnown = true;
 }

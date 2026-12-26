@@ -44,7 +44,7 @@ button.bad{background:none;color:var(--bad)}
 .tick input:checked{background:var(--on);border-color:var(--on)}
 .tick input:checked::after{content:"";width:7px;height:13px;border:solid var(--on-text);border-width:0 3px 3px 0;transform:rotate(45deg) translate(-1px,-1px)}
 .stack>*{margin:0 0 10px}
-.pair{display:flex;gap:10px}.pair>*{flex:1}
+.pair{display:flex;gap:10px}.pair>*{flex:1}#alarmrow select{flex:3}
 .top{display:flex;align-items:center;gap:6px;margin:0 0 .4em -10px}
 .top button{background:none;font-size:1.5em;padding:0 12px}
 .top h1{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -58,7 +58,7 @@ const AT=location.pathname.replace(/\/$/,'');   // the page's private address: r
 // The same faint waves as the screen, as a picture that fills the window
 {let p='';for(let k=-1;k<47;k++){const n=k*1.5;let d='M';for(let x=0;x<=800;x+=10)d+=`${x} ${(n*13-60+34*Math.sin(x/118+n*.055)+20*Math.sin(x/61-n*.09)+x*.06).toFixed(1)} `;p+=`<path d="${d}"/>`}
 document.getElementById('waves').innerHTML=`<svg width="100%" height="100%" viewBox="0 0 800 850" preserveAspectRatio="xMidYMid slice" fill=none stroke=#7fb5ad stroke-width=1.3>${p}</svg>`}
-let cfg=null,rev=0,saves=0,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,sense={},testUntil=0;
+let cfg=null,rev=0,saves=0,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,sense={},testUntil=0,alarmHold=0;
 const $=id=>document.getElementById(id),app=$('app');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=k=>k.unit+'.'+k.ch;
@@ -140,9 +140,10 @@ function home(){
 const top_=t=>`<div class=top><button data-back aria-label=Back>‹</button><h1>${esc(t)}</h1></div>`;
 const tick=(id,label,on,dis)=>`<label class=tick><input type=checkbox id=${id} ${on?'checked':''} ${dis?'disabled':''}><span>${label}</span></label>`;
 
+const isAlarm=(u,c)=>u.alarm&&u.alarm.unit==u.id&&u.alarm.ch==c;   // the relay used as the fault alarm
 function free(){
   const out=[];
-  units.filter(heard).forEach(u=>u.ch.forEach((s,i)=>{const kk=u.id+'.'+(i+1);if(s!='-'&&!get(cfg,kk))out.push(kk)}));
+  units.filter(heard).forEach(u=>u.ch.forEach((s,i)=>{const kk=u.id+'.'+(i+1);if(s!='-'&&!get(cfg,kk)&&!isAlarm(u,i+1))out.push(kk)}));
   return out;
 }
 function addPage(){
@@ -227,15 +228,31 @@ function wifiPage(){
     <p class=quiet>The screen stays on this Wi-Fi, so your phone keeps its internet while you use this page. It's also used for updates.</p>`;
   scan();
 }
+function alarmRow(){
+  const r=$('alarmrow');if(!r||Date.now()<alarmHold)return;
+  const able=units.filter(u=>heard(u)&&u.alarm),used=kk=>cfg.circuits.some(k=>key(k)==kk||k.off.includes(kk)||k.with.includes(kk));
+  if(!able.length){r.dataset.has='';r.innerHTML=`<p class=quiet>${units.some(heard)?'The switch units need newer firmware for this.':'No switch units heard.'}</p>`;return}
+  const own=able.find(u=>isAlarm(u,u.alarm.ch)),far=able.find(u=>u.alarm.ch!=9),now=own||far,cur=now?now.alarm.unit+'.'+now.alarm.ch:'0.9';
+  const l=[];able.forEach(u=>u.ch.forEach((s,i)=>{const kk=u.id+'.'+(i+1);if(i<8&&!used(kk)&&(s!='-'||kk==cur))l.push(kk)}));
+  if(cur!='0.9'&&!l.includes(cur))l.push(cur);
+  const has=cur+'|'+l;if(r.dataset.has==has)return;r.dataset.has=has;
+  const t=cur=='0.9'?able[0].id+'.9':cur;
+  r.innerHTML=`<div class=pair><select id=alarm aria-label="Fault alarm"><option value="0.9">Internal alarm (channel 9)</option>${l.map(kk=>`<option value="${kk}" ${kk==cur?'selected':''}>${where(kk)}</option>`).join('')}</select>
+    <button data-test="${t}" data-sure=1>Test</button></div>`;
+  live();
+}
 function morePage(){
   app.innerHTML=top_('More')+`
     <h2><label for=title>Title on the screen</label></h2><input type=text id=title maxlength=23 autocomplete=off value="${esc(cfg.title)}">
     <h2>Night mode</h2>${tick('autonight','Turn on when it gets dark',info.night)}
     <p class=quiet>It goes back at sunrise. To change it for one night, use the screen's settings.</p>
+    <h2>Fault alarm</h2><div id=alarmrow></div>
+    <p class=quiet>Sounds for 30 seconds when a circuit that's on loses power. Resetting the fault stops it sooner. For an external alarm, choose the channel it's wired to.</p>
     <h2>Test data</h2>${tick('testdata','Show made-up battery and tank readings',info.test)}
     <p class=quiet>For trying the battery and tank pages. The screen shows an alert while it's on.</p>
     <h2>Backup</h2><div class=stack><button class=wide data-download>Download the layout</button>
     <button class=wide data-upload>Load a layout file</button><input type=file id=file accept=".json,application/json" hidden></div>`;
+  alarmRow();
 }
 
 // ---- moving between pages: the address changes, so the phone's Back button works ----
@@ -313,6 +330,7 @@ function live(){
   if($('wstat')){$('wstat').textContent=!f.ssid?'Not joined to a network.':f.connected?`Joined ${f.ssid}, at ${f.host}`:`Trying to join ${f.ssid}. If this stays, check the password.`;$('wforget').hidden=!f.ssid}
   if(view=='add'&&free().join()!=app.dataset.free&&Date.now()>testUntil)addPage();
   if(draft)senseRow();
+  alarmRow();
 }
 async function poll(){
   const n=saves;
@@ -349,6 +367,7 @@ document.addEventListener('change',e=>{
   else if(t.id=='csense')sense[draftKey]=t.checked;
   else if(t.id=='rkind')ruleKind();
   else if(t.id.startsWith('bs')){let s=0;[1,2,4,8,16].forEach(v=>{if($('bs'+v).checked)s|=v});act(()=>post('/api/bmv',{show:s}),'Saved')}
+  else if(t.id=='alarm'){const[unit,ch]=split(t.value);alarmHold=Date.now()+2500;act(()=>post('/api/alarm',{unit,ch}),'Saved')}
   else if(t.id=='autonight')act(()=>post('/api/night',{on:t.checked}),'Saved');
   else if(t.id=='testdata')act(()=>post('/api/bmv',{test:t.checked}),t.checked?'Test data on':'Test data off');
   else if(t.id=='wpick')$('wssid').hidden=t.value!='*';
@@ -381,7 +400,7 @@ document.addEventListener('click',async e=>{
   else if(d.move)move(d.move,+d.dir);
   else if(d.test){
     const[unit,ch]=split(d.test);if(draft)readForm();
-    if(!get(cfg,d.test)&&!confirm("This turns on whatever is wired to this channel for 3 seconds. Is that safe?"))return;
+    if(!d.sure&&!get(cfg,d.test)&&!confirm("This turns on whatever is wired to this channel for 3 seconds. Is that safe?"))return;
     try{await post('/api/test',{unit,ch});testUntil=Date.now()+4500;t.dataset.running=1;t.textContent='On…';t.disabled=true;setTimeout(live,4600)}
     catch(x){msg(x.message,true)}
   }

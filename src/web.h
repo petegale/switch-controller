@@ -23,6 +23,7 @@ void panel_state_json(String &out);   // layout and switch units, as JSON
 bool panel_apply_config(const String &json, uint32_t rev, bool &old, char *err, size_t errlen);
 bool panel_test_channel(int unit, int ch, char *err, size_t errlen);   // on for 3 seconds
 bool panel_set_sensing(int unit, int mask, char *err, size_t errlen);
+bool panel_set_alarm(int unit, int ch, char *err, size_t errlen);   // the fault alarm. Channel 9 = the units' buzzers
 bool panel_set_bmv_key(const char *key, char *err, size_t errlen);   // "" turns it off
 enum { SHOW_SOC = 1, SHOW_V = 2, SHOW_A = 4, SHOW_W = 8, SHOW_TTG = 16, SHOW_ALL = 31 };
 bool panel_set_bmv_show(int bits, char *err, size_t errlen);         // header items

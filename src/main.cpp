@@ -160,6 +160,7 @@ void panel_state_json(String &out) {
         else o["sense"] = nullptr;
         o["jumper"] = u.jumper;
         o["duplicate"] = unit_dup(&u);
+        if (u.alarmCh) { o["alarm"]["unit"] = u.alarmUnit; o["alarm"]["ch"] = u.alarmCh; }
     }
     JsonObject b = d["bmv"].to<JsonObject>();
     b["set"] = bmv_configured();
@@ -187,6 +188,11 @@ bool panel_apply_config(const String &json, uint32_t rev, bool &old, char *err, 
     PanelCfg &next = *room;
     if (!config_from_json(json.c_str(), json.length(), next, err, errlen)) return false;
     if (!config_rules_ok(next, err, errlen)) return false;
+    for (int i = 0; i < next.n; i++) {
+        if (!is_alarm(next.c[i].unit, next.c[i].ch)) continue;
+        snprintf(err, errlen, "%s: unit %u channel %u is the fault alarm", next.c[i].name, next.c[i].unit, next.c[i].ch);
+        return false;
+    }
     // Fault marks stay with their circuit when the order changes
     bool latched[MAX_CIRCUITS] = {};
     uint8_t why[MAX_CIRCUITS] = {};
@@ -354,6 +360,37 @@ bool panel_set_sensing(int unit, int mask, char *err, size_t errlen) {
     u->settingsKnown = false;
     u->lastAsk = millis();
     Log.printf("Sensing for unit %d set to %02X\n", unit, mask);
+    return true;
+}
+
+// Every unit is told: the one with the relay sounds it, and the others leave it to that one
+bool panel_set_alarm(int unit, int ch, char *err, size_t errlen) {
+    if (ch < 1 || ch > 9) { snprintf(err, errlen, "Bad channel"); return false; }
+    if (ch == 9) unit = 0xFF;   // each unit's own buzzer
+    else {
+        const Unit *u = unit >= 0 && unit <= 252 ? unit_get(unit, false) : nullptr;
+        if (!unit_live(u) || unit_dup(u)) { snprintf(err, errlen, "Switch unit %d isn't on the bus", unit); return false; }
+        if (!u->alarmCh || !(unit_channels(u) & (1u << (ch - 1)))) { snprintf(err, errlen, "Unit %d can't do that: its firmware is too old", unit); return false; }
+        CircuitRef ref = make_ref(unit, ch);
+        for (int i = 0; i < cfg.n; i++) {
+            const CircuitCfg &c = cfg.c[i];
+            bool used = make_ref(c.unit, c.ch) == ref;
+            for (int k = 0; k < c.n_off; k++) used |= c.off[k] == ref;
+            for (int k = 0; k < c.n_with; k++) used |= c.with[k] == ref;
+            if (used) { snprintf(err, errlen, "That channel is in use: %s", c.name); return false; }
+        }
+    }
+    int told = 0;
+    for (Unit &u : units) {
+        if (!u.used || !unit_live(&u) || !u.alarmCh) continue;
+        send_settings_msg(u.addr, SET_ALARM, u.id, unit, ch);
+        u.settingsKnown = false;   // it reports back; ask again if that's lost
+        u.lastAsk = millis();
+        told++;
+    }
+    if (!told) { snprintf(err, errlen, "No switch unit with a fault alarm is on the bus"); return false; }
+    if (ch == 9) Log.println("Fault alarm: the switch units' buzzers");
+    else Log.printf("Fault alarm: unit %d channel %d\n", unit, ch);
     return true;
 }
 

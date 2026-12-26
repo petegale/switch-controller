@@ -65,6 +65,13 @@ A circuit can be set up to turn off 30 minutes after sunrise (for an anchor ligh
 To clear a fault, press and hold the switch and tap **Reset fault**. If the circuit is still on, the button is **Switch off**, which clears the fault too.
 The mark also clears by itself when the circuit next comes on properly. If the cause isn't fixed, the fault comes back when you switch it on.
 
+### Fault alarm
+An alarm sounds for 30 seconds when a circuit that's on loses power, such as when a fuse blows. Clearing the fault stops it sooner. A circuit that has no power when you switch it on only shows FAULT, as you're already looking at it.
+
+It starts as the switch unit's own buzzer. For something louder, wire a siren to a channel you aren't using and choose that channel under **More** on the setup page. It then sounds for faults on every switch unit. The switch units do all this themselves, so it works with this screen off. If the siren's unit isn't on the network, the others use their buzzers.
+
+It needs newer switch unit firmware than 0.4.0, and doesn't work for a channel with **Check for faults** unticked.
+
 ## Battery and tanks
 Swipe left or right to move between the switches, the battery and the tanks. It goes round in a circle, and returns to the switches after 2 minutes without a touch.
 
@@ -103,7 +110,7 @@ The setup page lists the circuits as the screen shows them: lights, then everyth
 - **Rules**, below. They're listed on every circuit they involve.
 - **Remove from the screen.**
 
-**Add a circuit** lists the channels not in use. **Battery monitor**, **Your Wi-Fi** and **More** (title, test data and backup) are below that. A backup is useful when replacing a screen.
+**Add a circuit** lists the channels not in use. **Battery monitor**, **Your Wi-Fi** and **More** (title, night mode, fault alarm, test data and backup) are below that. A backup is useful when replacing a screen.
 
 **Your Wi-Fi** joins the screen to your home or boat network, so the phone keeps its internet while you use the setup page. It's also how the screen gets updates and the time from the internet.
 
