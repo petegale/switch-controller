@@ -126,10 +126,7 @@ static void handle() {
         return;
     }
     touch();
-    if (u == "/api/sense") {
-        bool ok = panel_set_sensing(d["unit"] | -1, d["mask"] | -1, err, sizeof(err));
-        reply(ok, err);
-    } else if (u == "/api/alarm") {
+    if (u == "/api/alarm") {
         bool ok = panel_set_alarm(d["unit"] | -1, d["ch"] | -1, err, sizeof(err));
         reply(ok, err);
     } else if (u == "/api/test") {

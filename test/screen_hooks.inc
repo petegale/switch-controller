@@ -58,7 +58,7 @@ EXP void sc_plotter(int dest, int bank, int ch, bool on) {
     m.AddByte(on);
     NMEA2000.SendMsg(m);
 }
-// From the setup page: try a channel for 3 seconds, and which channels a unit senses (bit 0 = channel 1)
+// From the setup page: try a channel for 3 seconds
 EXP bool sc_test(int unit, int ch) {
     char e[128] = "";
     bool ok = panel_test_channel(unit, ch, e, 128);
@@ -71,9 +71,5 @@ EXP bool sc_alarm(int unit, int ch) {
     if (!ok) host_log(DEV, e);
     return ok;
 }
-EXP bool sc_sense(int unit, int mask) {
-    char e[128] = "";
-    bool ok = panel_set_sensing(unit, mask, e, 128);
-    if (!ok) host_log(DEV, e);
-    return ok;
-}
+// What a screen up to 0.6.1 sends to turn sensing off
+EXP void sc_old_sense(int unit, int mask) { send_settings_msg(unit_get(unit, false)->addr, 1, unit, mask); }

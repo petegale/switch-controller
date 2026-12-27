@@ -1357,14 +1357,6 @@ int main(int a, char **v) {
         run(35000);
         ck(D[0].beeps == b, "a fault on the siren's own channel doesn't set it off");
         D[0].fuse[4] = true;
-        // Sensing off: nothing to go on
-        good(4, 1, 0);
-        sy<bool (*)(int, int)>(4, "sc_sense")(2, 0xFE);
-        run(3000);
-        fuse(1, 0, false);
-        ck(!siren(0, 4), "a channel with sensing off can't set it off");
-        sy<bool (*)(int, int)>(4, "sc_sense")(2, 0xFF);
-        run(3000);
         good(4, 1, 0);
         ck(set(4, 2, 6), "moved to unit 2 channel 6");
         run(3000);
@@ -1466,29 +1458,16 @@ int main(int a, char **v) {
         D[0].fuse[0] = true;
         run(3000);
 
-        // Check for faults is kept by the screen too
-        auto sense = [&](int d) { return (int)(uint8_t)D[d].store["p:n2k:sense"][0]; };
-        ck(sy<bool (*)(int, int)>(4, "sc_sense")(2, 0xF7), "channel 4 of unit 2 not checked");
-        run(2000);
-        D[1].on = false;
-        run(1000);
-        D[1].store.clear();
-        start(1, true);
-        run(12000);
-        ck(D[1].store.count("p:n2k:sense") && sense(1) == 0xF7, "a blank replacement: channel 4 still isn't checked");
-        ck(json().find("\"sense\":247") != string::npos, "and the setup page shows it");
+        // A blank replacement for the screen
         D[4].on = false;
         run(500);
         D[4].store.clear();
         start(4, false);
         run(40000);
-        ck(sense(1) == 0xF7 && json().find("\"sense\":247") != string::npos && n(2, 6) == 2, "a blank screen: takes both settings from the units");
+        ck(n(2, 6) == 2, "a blank screen: takes it from the units");
         apply(4, "{\"title\":\"K\",\"circuits\":[{\"name\":\"New\",\"unit\":2,\"ch\":1}]}");
         start(5, false);
         run(25000);
-        ck(sy<bool (*)(int, int)>(5, "sc_sense")(2, 0xFB), "changed on a second screen");
-        run(30000);
-        ck(sense(1) == 0xFB, "and it stays changed");
         D[5].on = false;
         D[5].store.clear();
         run(500);
@@ -1604,27 +1583,47 @@ int main(int a, char **v) {
         ck(sent <= 28, "then only 4 short reminders every 10 s", to_string(sent) + " a minute");
     }
     if (t == "sense") {
-        auto sense = [&](int u, int m) { return sy<bool (*)(int, int)>(4, "sc_sense")(u, m); };
+        auto &A = D[4].alert;
+        auto jumper = [&](int d, bool on) {   // read at power-up
+            power(d, false);
+            run(1000);
+            if (on) D[d].store["jumper"] = "";
+            else D[d].store.erase("jumper");
+            power(d, true);
+            run(6000);
+        };
+        D[0].store["p:n2k:sense"] = "\xFE";   // turned off for channel 1 by firmware 0.5.0
         up();
         apply(4, L("").c_str());
         run(2500);
         D[0].fuse[0] = D[0].fuse[1] = D[1].fuse[0] = false;
         for (int i : {0, 1, 4}) tap(4, i, true);
         run(3000);
-        ck(st(4, 0) == 2 && st(4, 1) == 2 && st(4, 4) == 2, "three blown fuses: three faults");
-        ck(sense(1, 0xFE), "sensing off for one channel: sent");
+        ck(st(4, 0) == 2 && st(4, 1) == 2 && st(4, 4) == 2, "three blown fuses: three faults, whatever was saved before");
+        sy<void (*)(int, int)>(4, "sc_old_sense")(1, 0xFE);
         run(3000);
-        ck(st(4, 0) == 1, "that one shows what its relay does", SN[st(4, 0)]);
-        ck(st(4, 1) == 2 && st(4, 4) == 2, "other channel and other unit still sensed");
-        power(0, false);
-        run(1000);
-        power(0, true);
-        run(4000);
-        ck(st(4, 0) == 1 && st(4, 1) == 2, "kept after a power cut", SN[st(4, 0)]);
-        sense(1, 0xFF);
+        ck(st(4, 0) == 2, "an older screen can't turn it off", SN[st(4, 0)]);
+        ck(A == "", "every channel sensed: no alert", A);
+        jumper(0, true);
+        ck(st(4, 0) == 1 && st(4, 1) == 1, "bench jumper on unit 1: shows what its relays do", SN[st(4, 0)]);
+        ck(st(4, 4) == 2, "the other unit is still sensed", SN[st(4, 4)]);
+        ck(A == "?Unit 1 sensing off: bench use only" && words == "Unit 1 sensing off: bench use only", "and an orange alert, in words", A + " / " + words);
+        run(10000);
+        ck(words == "" && A[0] == '?', "words gone after 10 s, still listed", A);
+        sy<void (*)()>(4, "sc_dismiss")();
+        run(30000);
+        ck(A == "~Unit 1 sensing off: bench use only" && words == "", "dismissed: stays dismissed", A);
+        int b = D[0].beeps;
+        tap(4, 0, false);
         run(3000);
-        ck(st(4, 0) == 2, "sensing back on: fault again", SN[st(4, 0)]);
-        ck(!sense(7, 0) && !sense(1, 256), "refused: no such unit, bad value");
+        tap(4, 0, true);
+        run(5000);
+        ck(live(0, 1) == false && D[0].beeps == b, "a fault there can't sound the alarm");
+        jumper(1, true);
+        ck(A == "?Units 1, 2 sensing off: bench use only", "unit 2 as well: new again", A);
+        jumper(1, false);
+        jumper(0, false);
+        ck(A == "" && st(4, 0) == 2, "jumpers off: alert goes, and the fault shows", A);
     }
     if (t == "supply") {
         char b[300];

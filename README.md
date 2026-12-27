@@ -71,7 +71,7 @@ An alarm sounds for 30 seconds when a circuit is on but has no power, such as wh
 
 It starts as the switch unit's own buzzer. For something louder, wire a siren to a channel you aren't using and choose that channel under **More** on the setup page. It then sounds for faults on every switch unit. The switch units do all this themselves, so it works with this screen off. If the siren's unit isn't on the network, the others use their buzzers.
 
-It needs switch unit firmware 0.5.0 or newer, and doesn't work for a channel with **Check for faults** unticked. Untick that for a channel with no sense wire, or it sets off the alarm whenever it's switched on.
+It needs switch unit firmware 0.5.0 or newer. Every circuit in use needs its sense wire: without one, it shows a fault and sets off the alarm whenever it's switched on.
 
 ## Battery and tanks
 Swipe left or right to move between the switches, the battery and the tanks. It goes round in a circle, and returns to the switches after 2 minutes without a touch.
@@ -83,7 +83,7 @@ Swipe left or right to move between the switches, the battery and the tanks. It 
 The time comes from the chartplotter, the internet (on your Wi-Fi) or the phone that opens the setup page, whichever is first. A CR927 coin cell keeps it through a power cut.
 
 ## Alerts
-A new alert shows in words in the header for 10 seconds, then as a triangle. Tap it for the list. Red alerts need you now: a lost layout, units with no signal or the same ID, battery alarms, and a rule, timer or sunrise switch-off that didn't work. Orange ones leave everything working: no time or position for a sunrise switch-off, a flat clock battery (checked at start-up) and test data showing. The number beside the triangle counts the alerts you haven't dismissed. **Dismiss all** leaves just the triangle, in the same colour as the rest of the header. Each alert goes when its problem is fixed, and comes back if it happens again or the screen restarts.
+A new alert shows in words in the header for 10 seconds, then as a triangle. Tap it for the list. Red alerts need you now: a lost layout, units with no signal or the same ID, battery alarms, and a rule, timer or sunrise switch-off that didn't work. Orange ones leave everything working: a switch unit with its sensing off (for the bench only, as its faults won't show), no time or position for a sunrise switch-off, a flat clock battery (checked at start-up) and test data showing. The number beside the triangle counts the alerts you haven't dismissed. **Dismiss all** leaves just the triangle, in the same colour as the rest of the header. Each alert goes when its problem is fixed, and comes back if it happens again or the screen restarts.
 
 ## Settings
 The time is at the right of the header, or `--:--` until it's known. The gear icon in the header opens settings:
@@ -109,7 +109,6 @@ The page has the same colours as the screen: Light, Dark or Night.
 The setup page lists the circuits as the screen shows them: lights, then everything else, with arrows to change the order. Tap a circuit to change it:
 - **Name** and whether it's a light. Lights get a lightbulb and are kept together.
 - **Test** turns it on for 3 seconds without running its rules, to check what's wired to it. It's off for circuits that ask before switching.
-- **Check for faults:** whether the unit reads the channel's output back. Untick it for a channel with no sense wire, so it doesn't show as a fault or set off the fault alarm.
 - **Rules**, below. They're listed on every circuit they involve.
 - **Remove from the screen.**
 
@@ -124,11 +123,11 @@ The layout is saved in the screen's flash (`/panel.json`). Until one is saved, t
 ### Adding or replacing a switch unit
 Set its [ID jumpers](https://github.com/petegale/switch-bank-waveshare#setting-the-switch-unit-id) and connect it. A new unit needs an ID of its own. A replacement needs the same ID as the old one, and then works straight away.
 
-The screen keeps the units' settings (**Check for faults** and the fault alarm) and gives them to each unit it hears, whatever that unit had before. Two screens share them, and a new screen takes them from the units. Names and rules are in each screen's own layout.
+The screen keeps the choice of fault alarm and gives it to each unit it hears, whatever that unit had before. Two screens share them, and a new screen takes them from the units. Names and rules are in each screen's own layout.
 
 ## Rules
 Each circuit can have:
-- **Switch these off when it comes on:** an interlock, such as Anchor off when Nav comes on. It waits until the switch unit confirms the new light really has power, which takes about 2 seconds. If the new light shows a fault, the old one stays on. A circuit with no sense wire can't show a fault, so there it only waits.
+- **Switch these off when it comes on:** an interlock, such as Anchor off when Nav comes on. It waits until the switch unit confirms the new light really has power, which takes about 2 seconds. If the new light shows a fault, the old one stays on.
 - **These follow it, on and off:** linked circuits.
 - **Switch off after a number of minutes.**
 - **Ask before switching from the screen:** a Yes/Cancel question before a tap takes effect.
