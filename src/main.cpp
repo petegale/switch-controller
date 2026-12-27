@@ -133,8 +133,15 @@ static void print_memory(const char *when) {
                   heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
-bool on_setup_open() { print_memory("before Wi-Fi"); return web_start(); }
-void on_setup_close() { web_stop(); }
+bool on_setup_open() {
+    bmv_pause(true);
+    print_memory("before Wi-Fi");
+    return web_start();
+}
+void on_setup_close() {
+    web_stop();
+    bmv_pause(false);
+}
 const char *setup_ssid() { return web_ssid(); }
 const char *setup_password() { return web_password(); }
 const char *setup_url() { return web_url(); }

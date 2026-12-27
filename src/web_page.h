@@ -328,10 +328,10 @@ function live(){
   }
   const b=info.bmv||{},f=info.wifi||{};
   const volts=b.v!=null?`${b.v.toFixed(2)} V`:'';
-  if($('sumbmv'))$('sumbmv').textContent=!b.set?'not set up':volts||'waiting';
+  if($('sumbmv'))$('sumbmv').textContent=!b.set?'not set up':volts||'set up';
   if($('sumwifi'))$('sumwifi').textContent=!f.ssid?'not joined':f.connected?f.ssid:'not in range';
   if($('summore'))$('summore').textContent=info.test?'test data on':'';
-  if($('bmvstat')){$('bmvstat').textContent=!b.set?'Not set up.':volts?`Receiving: ${volts}, ${b.a>0?'+':''}${b.a.toFixed(2)} A`:'Waiting for the BMV. It must be within Bluetooth range.';$('bmvoff').hidden=!b.set}
+  if($('bmvstat')){$('bmvstat').textContent=!b.set?'Not set up.':volts?`Receiving: ${volts}, ${b.a>0?'+':''}${b.a.toFixed(2)} A`:'Key saved. Close setup on the screen to see the readings.';$('bmvoff').hidden=!b.set}
   if($('wstat')){$('wstat').textContent=!f.ssid?'Not joined to a network.':f.connected?`Joined ${f.ssid}, at ${f.host}`:`Trying to join ${f.ssid}. If this stays, check the password.`;$('wforget').hidden=!f.ssid}
   if(view=='add'&&free().join()!=app.dataset.free&&Date.now()>testUntil)addPage();
   if(draft)senseRow();

@@ -15,7 +15,8 @@
 static const uint16_t VICTRON_ID = 0x02E1;
 static const uint8_t TYPE_BATTERY_MONITOR = 0x02;
 
-static bool started = false;
+static volatile bool running = false;   // Bluetooth is on
+static bool paused = false;             // setup is open
 
 // Set by the main loop, used by the Bluetooth task: change or copy these only inside the lock
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -120,46 +121,52 @@ class ScanCallbacks : public NimBLEScanCallbacks {
         handle((const uint8_t *)m.data(), m.size());
     }
     void onScanEnd(const NimBLEScanResults &, int) override {
-        if (haveKey) NimBLEDevice::getScan()->start(0, false, true);   // keep listening
+        if (running) NimBLEDevice::getScan()->start(0, false, true);   // keep listening
     }
 };
 static ScanCallbacks callbacks;
 
-static void start_scan() {
-    if (!started) {
-        NimBLEDevice::init("");
-        NimBLEScan *scan = NimBLEDevice::getScan();
-        scan->setScanCallbacks(&callbacks, true);   // every broadcast, not just the first per device
-        scan->setActiveScan(false);                 // listen only
-        scan->setInterval(200);                     // ms; a short window leaves the radio free for Wi-Fi
-        scan->setWindow(60);
-        scan->setMaxResults(0);                     // keep nothing in memory
-        started = true;
+// Bluetooth and Wi-Fi share one radio and the same short memory, so Bluetooth is shut down
+// completely while setup is open. This is the only place that starts or stops it.
+static void update() {
+    bool want = haveKey && !paused;
+    if (want == running) return;
+    if (!want) {
+        running = false;   // first, so the end of the scan doesn't start another
+        NimBLEDevice::getScan()->stop();
+        if (!NimBLEDevice::deinit(true)) Log.println("Battery monitor: Bluetooth didn't stop");
+        else Log.println("Battery monitor: Bluetooth off");
+        return;
     }
-    NimBLEDevice::getScan()->start(0, false, true);
-    Log.println("Battery monitor: listening for the BMV over Bluetooth");
+    if (!NimBLEDevice::init("")) {
+        Log.println("Battery monitor: Bluetooth didn't start");
+        return;
+    }
+    running = true;
+    NimBLEScan *scan = NimBLEDevice::getScan();
+    scan->setScanCallbacks(&callbacks, true);   // every broadcast, not just the first per device
+    scan->setActiveScan(false);                 // listen only
+    scan->setInterval(200);                     // ms; a short window leaves the radio free for Wi-Fi
+    scan->setWindow(60);
+    scan->setMaxResults(0);                     // keep nothing in memory
+    if (scan->start(0, false, true)) Log.println("Battery monitor: listening for the BMV over Bluetooth");
+    else Log.println("Battery monitor: couldn't start listening");
 }
 
-void bmv_begin(const char *key_hex) {
-    uint8_t k[16];
-    if (parse_key(key_hex, k)) {
-        change_key(k);
-        start_scan();
-    }
-}
+void bmv_begin(const char *key_hex) { if (key_hex && *key_hex) bmv_set_key(key_hex); }
 
 bool bmv_set_key(const char *key_hex) {
-    if (!key_hex || !*key_hex) {
-        change_key(nullptr);
-        if (started) NimBLEDevice::getScan()->stop();
-        Log.println("Battery monitor: off");
-        return true;
-    }
     uint8_t k[16];
-    if (!parse_key(key_hex, k)) return false;
-    change_key(k);
-    start_scan();
+    bool any = key_hex && *key_hex;
+    if (any && !parse_key(key_hex, k)) return false;
+    change_key(any ? k : nullptr);
+    update();
     return true;
+}
+
+void bmv_pause(bool on) {
+    paused = on;
+    update();
 }
 
 bool bmv_configured() { return haveKey; }

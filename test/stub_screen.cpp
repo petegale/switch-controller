@@ -47,6 +47,7 @@ const char *web_url() { return ""; }
 bool web_on_home() { return false; }
 void bmv_begin(const char *) {}
 bool bmv_set_key(const char *) { return true; }
+void bmv_pause(bool) {}
 bool bmv_configured() { return false; }
 const char *bmv_alarm_name(uint16_t a) {
     return a & BMV_ALARM_LOW_V ? "low voltage" : a & BMV_ALARM_LOW_SOC ? "low state of charge" : "other";
