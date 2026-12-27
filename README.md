@@ -97,10 +97,10 @@ The backlight turns off after 10 minutes without a touch (`SCREEN_SLEEP_MS` in `
 
 ## Setting up circuits
 Everything about the circuits is set from a phone, with no laptop or reflashing:
-1. Tap the gear, then **Set up from phone**. The screen turns its Wi-Fi on and shows two QR codes.
-2. Scan the first to join the screen's Wi-Fi network ("Switch panel" and 4 characters). The password is shown under it.
-3. Scan the second to open the setup page. Its address is shown under it, and ends in 8 random characters that only this screen knows. They keep others on the same Wi-Fi out without a login, and never change, so you can bookmark the page.
-4. Once the page has loaded, the screen says to keep its panel open instead of showing the codes. **Show QR codes** brings them back, for another phone.
+1. Tap the gear, then **Set up from phone**. The screen turns its Wi-Fi on and shows a QR code.
+2. Scan it to join the screen's Wi-Fi network ("Switch panel" and 4 characters). The password is shown under it.
+3. The phone asks you to sign in to the Wi-Fi. Tap that and the setup page opens. If it doesn't ask, turn off mobile data and open `192.168.4.1` in the browser. Do the same to save or load a backup, which may not work in the sign-in window.
+4. Once the page has loaded, the screen says to keep its panel open instead of showing the code. **Show QR code** brings it back, for another phone.
 5. Make the changes. They're saved when you leave each page. If the layout has been changed on another phone meanwhile, yours isn't saved: the page says so and shows the new one.
 6. When you've finished, tap the **X** on the screen. Wi-Fi turns off again. It also turns itself off after 15 minutes without the page being used.
 

@@ -941,8 +941,9 @@ void ui_open_settings() {
 }
 
 // ---------- setup panel ----------
-// Wi-Fi is on while this is open. Two QR codes: join the Wi-Fi, then open the page.
-// Once a phone has the page, they give way to a reminder to keep the panel open.
+// Wi-Fi is on while this is open. The QR code joins the Wi-Fi, and the phone then offers to sign
+// in, which opens the page. On your own Wi-Fi it opens the page itself.
+// Once a phone has the page, it gives way to a reminder to keep the panel open.
 
 void ui_close_setup() {
     if (!setup_panel) return;
@@ -999,21 +1000,20 @@ static void setup_show(bool codes) {
     if (!codes) {
         setup_body = setup_box(card, LV_FLEX_FLOW_COLUMN, px(4));
         setup_text(setup_body, "Keep this open until you've finished", "Closing it stops the setup page on your phone.");
-        lv_obj_t *b = card_button(setup_body, setup_home_wifi() ? "Show QR code" : "Show QR codes", LV_PCT(100), [](lv_event_t *) { setup_show(true); }, NULL);
+        lv_obj_t *b = card_button(setup_body, "Show QR code", LV_PCT(100), [](lv_event_t *) { setup_show(true); }, NULL);
         lv_obj_set_style_margin_top(b, px(24), 0);
         return;
     }
-    setup_body = setup_box(card, LV_FLEX_FLOW_ROW, px(24));
+    setup_body = setup_box(card, LV_FLEX_FLOW_ROW, 0);
     static char wifi[128], text[192];
     if (setup_home_wifi()) {
-        // Already on your Wi-Fi: one code, for the page
+        // Already on your Wi-Fi: the code opens the page
         snprintf(text, sizeof(text), "%s\nYour phone must be on\n%s", setup_url() + 7, setup_home_wifi());   // without the http://
         qr_block(setup_body, setup_url(), "Open the setup page", text);
     } else {
         snprintf(wifi, sizeof(wifi), "WIFI:T:WPA;S:%s;P:%s;;", setup_ssid(), setup_password());
-        snprintf(text, sizeof(text), "%s\nPassword %s", setup_ssid(), setup_password());
-        qr_block(setup_body, wifi, "1. Join the Wi-Fi", text);
-        qr_block(setup_body, setup_url(), "2. Open the setup page", setup_url() + 7);
+        snprintf(text, sizeof(text), "%s\nPassword %s\nNo sign-in message? Open 192.168.4.1", setup_ssid(), setup_password());
+        qr_block(setup_body, wifi, "Join the Wi-Fi, then tap Sign in", text);
     }
 }
 
@@ -1023,7 +1023,7 @@ static void open_setup() {
     if (setup_panel) return;
     bool ok = on_setup_open();   // first: it settles which Wi-Fi the page is on
     setup_panel = make_backdrop();
-    lv_obj_t *card = make_card(setup_panel, px(setup_home_wifi() ? 600 : 700));
+    lv_obj_t *card = make_card(setup_panel, px(600));
     card_header(card, SETUP_TEXT, [](lv_event_t *) { ui_close_setup(); });
     if (ok) { setup_show(true); overlay_show(setup_panel); return; }
     lv_obj_t *l = lv_label_create(card);

@@ -4,6 +4,8 @@
 #include "history.h"
 #include "panel_config.h"
 #include <WiFi.h>
+#include <DNSServer.h>
+#include <lwip/sockets.h>
 #include <ArduinoJson.h>
 #include <esp_random.h>
 #include <esp_heap_caps.h>
@@ -20,7 +22,8 @@ static char ssid[33];
 static char password[12];
 // The page is at an address only the screen shows: http://<screen>/<8 random letters>. That keeps
 // out others on the same Wi-Fi, and websites open on the phone, without a login. The letters
-// never change, so the page can be bookmarked.
+// never change, so the page can be bookmarked. On the setup network every address leads to it:
+// its password already keeps others out.
 static char path[10];
 static char apUrl[40], homeUrl[40];
 static bool onHome = false;   // serving on your own Wi-Fi rather than the setup network
@@ -166,6 +169,22 @@ static esp_err_t send(httpd_req_t *r, int code, const char *type, const char *te
     return httpd_resp_send(r, text, HTTPD_RESP_USE_STRLEN);
 }
 
+// ---------- "Sign in to Wi-Fi" ----------
+// A phone that joins a Wi-Fi looks for the internet. On the setup network every name leads to
+// this screen, and every address to the setup page, so the phone offers "Sign in to Wi-Fi".
+// That opens the page over the Wi-Fi even if mobile data is on.
+static const IPAddress AP_IP(192, 168, 4, 1);
+static DNSServer names;
+
+// Not for your own Wi-Fi, which the screen can join while the setup network is on
+static bool on_setup_network(httpd_req_t *r) {
+    sockaddr_storage a = {};
+    socklen_t len = sizeof(a);
+    if (getsockname(httpd_req_to_sockfd(r), (sockaddr *)&a, &len) != 0) return false;
+    uint32_t ip = a.ss_family == AF_INET6 ? ((sockaddr_in6 *)&a)->sin6_addr.un.u32_addr[3] : ((sockaddr_in *)&a)->sin_addr.s_addr;
+    return ip == (uint32_t)AP_IP;
+}
+
 // Returning ESP_FAIL closes the connection
 static esp_err_t on_request(httpd_req_t *r) {
     if (!active) return ESP_FAIL;
@@ -173,6 +192,11 @@ static esp_err_t on_request(httpd_req_t *r) {
     size_t n = strlen(path);
     char after = strncmp(r->uri, path, n) ? 'x' : r->uri[n];
     if (after && after != '/' && after != '?') {
+        if (r->method == HTTP_GET && on_setup_network(r)) {
+            httpd_resp_set_hdr(r, "Location", apUrl);
+            send(r, 302, "text/plain", "");
+            return ESP_FAIL;   // phones ask often: keep the connections for the page
+        }
         send(r, 404, "text/html; charset=utf-8", "<!doctype html><meta name=viewport content='width=device-width'>"
             "<title>Switch panel</title><p style='font:18px sans-serif;margin:2em'>To open the setup page, scan the QR code on the screen, "
             "or type the full address shown under it.");
@@ -294,6 +318,8 @@ bool web_start() {
         net_resume();
         return false;
     }
+    names.setTTL(0);   // the phone mustn't remember these once it's back on the internet
+    if (!names.start(53, "*", AP_IP)) Log.println("Phones won't be asked to sign in to the setup Wi-Fi");
     active = true;
     touch();
     Log.printf("Wi-Fi on: %s\n", ssid);   // not the password or the page's address
@@ -308,6 +334,7 @@ void web_stop() {
         Log.println("Setup page off");
         return;
     }
+    names.stop();
     WiFi.softAPdisconnect(true);
     WiFi.mode(net_configured() ? WIFI_STA : WIFI_OFF);
     active = false;
