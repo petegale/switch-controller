@@ -126,9 +126,9 @@ class ScanCallbacks : public NimBLEScanCallbacks {
 };
 static ScanCallbacks callbacks;
 
-// Bluetooth takes about 41 KB of internal memory. If it can't have it, the chip's own code hangs
+// Bluetooth takes about 64 KB of internal memory here. If it runs short, the chip's own code hangs
 // and the screen restarts, so make sure first.
-static const size_t BLE_NEEDS = 56 * 1024;
+static const size_t BLE_NEEDS = 72 * 1024;
 
 static void start_scan() {
     if (!started) {
