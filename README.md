@@ -78,7 +78,7 @@ Swipe left or right to move between the switches, the battery and the tanks. It 
 
 - **Battery:** voltage, current, state of charge, time left and the starter battery, from a Victron BMV-712. The screen listens to the monitor's Bluetooth broadcasts, so nothing is wired or paired. It needs the monitor's key once: on the setup page, **Battery monitor** says where to find it. That page also sets which figures show in the header. Tap them there to open the battery page.
 - **Tanks:** up to 6, found by themselves from any tank sender on NMEA 2000 (PGN 127505).
-- **History:** tap a figure or a tank for its chart: 24 hours, 30 days or a year. Press a bar for its value and time. History is saved once an hour, so a restart loses at most the last hour.
+- **History:** tap a figure or a tank for its chart: 24 hours, 30 days or a year. Press a bar for its value and time. It's saved every 5 minutes, so a power cut loses 5 minutes at most.
 
 The time comes from the chartplotter, the internet (on your Wi-Fi) or the phone that opens the setup page, whichever is first. A CR927 coin cell keeps it through a power cut.
 

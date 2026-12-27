@@ -49,6 +49,7 @@ go $C -I$B/sc -c $B/sc/sun.cpp -o $B/sc/sun.o
 for f in main units rules sun_off unit_settings alerts panel_config; do go $C $A -include sys/time.h -I$B/sc -c $B/sc/$f.cpp -o $B/sc/$f.o; done
 go $CC network.cpp $HOST -o $B/host
 go $CC $A -DLV_CONF_INCLUDE_SIMPLE -DPI=3.14159265 -Dps_malloc=malloc -Iinc_clock -I$SC/src -I$L/lvgl clock.cpp -o $B/clocktest
+go $CC $A -DLV_CONF_INCLUDE_SIMPLE -DPI=3.14159265 -Dps_malloc=malloc -Iinc_clock -I$SC/src -I$L/lvgl history_test.cpp -o $B/histtest
 mkdir -p $B/bmv; cp $SC/src/bmv.(cpp|h) $B/bmv/   # apart from the real net.h
 go $CC -Iinc_bmv -I$B/bmv bmv_test.cpp -o $B/bmvtest
 finish
@@ -59,7 +60,7 @@ finish
 
 T=($@)
 rm -f $B/*.txt(N)
-[ $#T -gt 0 ] || T=(basic loss timer board clock alerts units sun keep night layout bypass wrap fixes failed live unit clash chtest buzzer alarm share sense supply clocktest bmvtest can_su can_sc)
+[ $#T -gt 0 ] || T=(basic loss timer board clock alerts units sun keep night layout bypass wrap fixes failed live unit clash chtest buzzer alarm share sense supply clocktest histtest bmvtest can_su can_sc)
 for t in $T; do
     # "finished" is only written if the test got to its end, not if it crashed
     if [ -x $B/$t ]; then R=($B/$t); else R=($B/host $B $t); fi
