@@ -22,7 +22,7 @@
 #include "unit_settings.h"
 #include "alerts.h"
 
-#define FW_VERSION "0.6.0"   // sent to other devices on the network
+#define FW_VERSION "0.6.1"   // sent to other devices on the network
 
 // NMEA 2000: taps go out as PGN 127502 (Switch Bank Control) to the switch unit
 // whose bank instance matches the circuit's unit. The switches show what the

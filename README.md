@@ -23,7 +23,7 @@ The switches then follow what the units report in PGN 127501, so they show the r
 These are drawn by the firmware's own code on a computer, at the 5" screen's size, with made-up readings.
 
 ## Download and flash
-Firmware, ready to flash (version 0.6.0).
+Firmware, ready to flash (version 0.6.1).
 
 Pick the file for your screen:
 - [switch-panel-4.3b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-4.3b.bin) for the ESP32-S3-Touch-LCD-4.3B
@@ -34,7 +34,7 @@ Each switch unit needs its own firmware too: see the [switch unit](https://githu
 
 No software to install: use Chrome or Edge on a computer.
 1. Download the file for your board (above).
-2. Plug the board into the computer with a USB-C cable.
+2. Turn off the board's 12 V supply, then plug it into the computer with a USB-C cable. The computer can't see it with the 12 V on.
 3. Open the [ESP flasher](https://espressif.github.io/esptool-js/), click **Connect** and pick the board's port. It's usually called "USB JTAG/serial debug unit".
 4. Set **Flash Address** to `0x0`, choose the downloaded file and click **Program**. It takes a minute or two.
 5. When it finishes, press the board's RESET button, or unplug it and plug it back in.
