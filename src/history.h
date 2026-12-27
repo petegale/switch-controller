@@ -9,7 +9,8 @@
 // time server (on your Wi-Fi), or the phone or laptop opening the setup page. Until then,
 // readings are kept by hours since power-on (up to 72 hours), and filed under their real
 // hours once the time is known, so nothing is lost. Charts show "3 hours ago" meanwhile.
-// Saved to flash once an hour, so a restart loses at most the hour in progress.
+// Saved to flash once an hour, and the hour in progress every 5 minutes, so a restart loses at
+// most 5 minutes.
 
 enum HistMetric {
     HM_SOC, HM_VOLTS, HM_AMPS, HM_AUX,   // HM_AUX: the BMV's aux input (starter battery)

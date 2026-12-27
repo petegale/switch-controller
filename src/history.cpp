@@ -32,6 +32,20 @@ static uint32_t curHour = 0;
 static float acc[HIST_METRICS];
 static uint16_t accN[HIST_METRICS];
 
+// The same, saved every few minutes in a small file of its own. After a restart it's picked up
+// where it left off, or filed in the history if that hour has passed.
+struct Part {
+    uint32_t magic, hour;
+    uint16_t tankKey[HIST_TANKS];   // so a tank first heard this hour keeps its place
+    uint16_t n[HIST_METRICS];
+    float sum[HIST_METRICS];
+};
+static const uint32_t PART_MAGIC = 0x4B485031;   // "KHP1"
+static const char *PART_NAME = "/hour.bin";
+static const uint32_t PART_MS = 5 * 60 * 1000;
+static Part part;             // from before the restart, until the time is known
+static uint32_t partAt = 0;   // millis() of the last save
+
 static uint32_t timeBase = 0, timeBaseAt = 0;   // UTC seconds at millis() == timeBaseAt
 
 // Before the time is known: hourly sums by hours since power-on
@@ -95,6 +109,32 @@ static void save() {
     }
 }
 
+static void save_part() {
+    partAt = millis();
+    Part p = {};
+    p.magic = PART_MAGIC;
+    p.hour = curHour;
+    memcpy(p.tankKey, real->tankKey, sizeof(p.tankKey));
+    memcpy(p.n, accN, sizeof(p.n));
+    memcpy(p.sum, acc, sizeof(p.sum));
+    bool any = false;
+    for (int m = 0; m < HIST_METRICS; m++) any |= accN[m] > 0;
+    if (!any) return;
+    File f = LittleFS.open(PART_NAME, "w");   // a power cut leaves the old one: it's replaced on closing
+    if (!f) return;
+    f.write((const uint8_t *)&p, sizeof(p));
+    f.close();
+}
+
+static void load_part() {
+    File f = LittleFS.open(PART_NAME, "r");
+    if (!f) return;
+    bool ok = f.size() == sizeof(part) && f.read((uint8_t *)&part, sizeof(part)) == sizeof(part) && part.magic == PART_MAGIC;
+    f.close();
+    if (!ok) { part = {}; return; }
+    for (int k = 0; k < HIST_TANKS; k++) if (real->tankKey[k] == FREE_TANK) real->tankKey[k] = part.tankKey[k];
+}
+
 void hist_begin() {
     size_t sums = PEND_H * sizeof(*pSum);
     pSum = (float (*)[HIST_METRICS])ps_malloc(sums);
@@ -109,6 +149,7 @@ void hist_begin() {
         if (!ok) { clear(real); Log.println("History: saved file not usable, starting afresh"); }
         else Log.println("History loaded");
     }
+    load_part();
 }
 
 static Store *active() { return demoOn && demo ? demo : real; }
@@ -159,12 +200,31 @@ void hist_bus_time(uint32_t epoch) {
     hist_set_time(epoch, "NMEA 2000");
 }
 
+// The time is now known: put back the hour that was in progress before the restart
+static void place_part(uint32_t nowHour) {
+    if (part.magic != PART_MAGIC) return;
+    uint32_t h = part.hour;
+    part.magic = 0;
+    if (h == nowHour) {
+        for (int m = 0; m < HIST_METRICS; m++) { acc[m] += part.sum[m]; accN[m] += part.n[m]; }
+        return;
+    }
+    int hi = h % NH;
+    if (h > nowHour || nowHour - h >= (uint32_t)NH || real->hourStamp[hi] == h + 1) return;   // too old, or in the history already
+    real->hourStamp[hi] = h + 1;
+    for (int m = 0; m < HIST_METRICS; m++) real->hourly[m][hi] = part.n[m] ? to_raw(m, part.sum[m] / part.n[m]) : HIST_NO_DATA;
+    update_day(real, h / 24);
+    save();
+    Log.println("Readings from before the restart filed under their time");
+}
+
 // The time is now known: file the readings kept since power-on under their real hours
 static void place_pending() {
     if (!real) return;
     uint32_t nowMs = millis(), nowEpoch = hist_now(), nowHour = nowEpoch / 3600;
     curHour = nowHour;
     memset(acc, 0, sizeof(acc)); memset(accN, 0, sizeof(accN));
+    place_part(nowHour);
     bool any = false;
     uint32_t touchedDays[PEND_H]; int nd = 0;
     for (int i = 0; i < PEND_H; i++) {
@@ -267,7 +327,10 @@ void hist_loop() {
         memset(acc, 0, sizeof(acc)); memset(accN, 0, sizeof(accN));
         return;
     }
-    if (h == curHour) return;
+    if (h == curHour) {
+        if (millis() - partAt >= PART_MS) save_part();
+        return;
+    }
     // The hour is over: keep its means, update its day and save
     int hi = curHour % NH;
     real->hourStamp[hi] = curHour + 1;
