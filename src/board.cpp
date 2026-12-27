@@ -293,7 +293,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
                           rot, cf);
         px = rot_buf;
     }
-    // For RGB panels this copies into the frame buffer and returns straight away
+    // For RGB panels this copies into the frame buffer, and has finished when it returns
     uint32_t t0 = micros();
     esp_lcd_panel_draw_bitmap(panel, a.x1, a.y1, a.x2 + 1, a.y2 + 1, px);
     perf_flush_us += micros() - t0;
@@ -342,14 +342,14 @@ void board_init() {
     lv_tick_set_cb(tick_cb);
 
     lv_display_t *disp = lv_display_create(LCD_W, LCD_H);
-    // Two draw buffers in fast internal RAM, about 64 KB each on either screen
+    // One draw buffer in fast internal RAM, about 64 KB. A second would never be used: flush_cb
+    // has finished copying before it returns. Bluetooth needs the memory.
     const size_t buf_px = LCD_W * (32000 / LCD_W);
     const size_t buf_bytes = buf_px * sizeof(uint16_t);
-    void *buf1 = heap_caps_malloc(buf_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    void *buf2 = heap_caps_malloc(buf_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    void *buf = heap_caps_malloc(buf_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     // Only used if the screen is ever rotated, so it can live in PSRAM
     rot_buf = (uint8_t *)heap_caps_malloc(buf_bytes, MALLOC_CAP_SPIRAM);
-    lv_display_set_buffers(disp, buf1, buf2, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(disp, buf, NULL, buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush_cb);
     lv_display_add_event_cb(disp, perf_cb, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(disp, perf_cb, LV_EVENT_REFR_READY, NULL);

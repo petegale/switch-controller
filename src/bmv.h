@@ -13,9 +13,6 @@ void bmv_begin(const char *key_hex);
 // Change the key ("" turns it off). Returns false if it isn't 32 hex digits.
 bool bmv_set_key(const char *key_hex);
 
-// Turns Bluetooth off while setup is open, so the setup Wi-Fi has the radio and memory to itself
-void bmv_pause(bool on);
-
 bool bmv_configured();
 
 // Everything in one broadcast. NAN / -1 where the BMV says "not available".

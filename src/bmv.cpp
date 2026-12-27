@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <mbedtls/aes.h>
+#include <esp_heap_caps.h>
 
 // Victron Instant Readout: manufacturer data with company ID 0x02E1. After the ID:
 //   0-1  prefix, 2-3 model, 4 readout type (2 = battery monitor), 5-6 IV (little-endian),
@@ -15,8 +16,7 @@
 static const uint16_t VICTRON_ID = 0x02E1;
 static const uint8_t TYPE_BATTERY_MONITOR = 0x02;
 
-static volatile bool running = false;   // Bluetooth is on
-static bool paused = false;             // setup is open
+static bool started = false;
 
 // Set by the main loop, used by the Bluetooth task: change or copy these only inside the lock
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -121,52 +121,54 @@ class ScanCallbacks : public NimBLEScanCallbacks {
         handle((const uint8_t *)m.data(), m.size());
     }
     void onScanEnd(const NimBLEScanResults &, int) override {
-        if (running) NimBLEDevice::getScan()->start(0, false, true);   // keep listening
+        if (haveKey) NimBLEDevice::getScan()->start(0, false, true);   // keep listening
     }
 };
 static ScanCallbacks callbacks;
 
-// Bluetooth and Wi-Fi share one radio and the same short memory, so Bluetooth is shut down
-// completely while setup is open. This is the only place that starts or stops it.
-static void update() {
-    bool want = haveKey && !paused;
-    if (want == running) return;
-    if (!want) {
-        running = false;   // first, so the end of the scan doesn't start another
-        NimBLEDevice::getScan()->stop();
-        if (!NimBLEDevice::deinit(true)) Log.println("Battery monitor: Bluetooth didn't stop");
-        else Log.println("Battery monitor: Bluetooth off");
-        return;
+// Bluetooth takes about 41 KB of internal memory. If it can't have it, the chip's own code hangs
+// and the screen restarts, so make sure first.
+static const size_t BLE_NEEDS = 56 * 1024;
+
+static void start_scan() {
+    if (!started) {
+        size_t room = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        if (room < BLE_NEEDS || !NimBLEDevice::init("")) {
+            Log.printf("Battery monitor: Bluetooth didn't start (%u bytes of memory free)\n", (unsigned)room);
+            return;
+        }
+        NimBLEScan *scan = NimBLEDevice::getScan();
+        scan->setScanCallbacks(&callbacks, true);   // every broadcast, not just the first per device
+        scan->setActiveScan(false);                 // listen only
+        scan->setInterval(200);                     // ms; a short window leaves the radio free for Wi-Fi
+        scan->setWindow(60);
+        scan->setMaxResults(0);                     // keep nothing in memory
+        started = true;
     }
-    if (!NimBLEDevice::init("")) {
-        Log.println("Battery monitor: Bluetooth didn't start");
-        return;
-    }
-    running = true;
-    NimBLEScan *scan = NimBLEDevice::getScan();
-    scan->setScanCallbacks(&callbacks, true);   // every broadcast, not just the first per device
-    scan->setActiveScan(false);                 // listen only
-    scan->setInterval(200);                     // ms; a short window leaves the radio free for Wi-Fi
-    scan->setWindow(60);
-    scan->setMaxResults(0);                     // keep nothing in memory
-    if (scan->start(0, false, true)) Log.println("Battery monitor: listening for the BMV over Bluetooth");
-    else Log.println("Battery monitor: couldn't start listening");
+    NimBLEDevice::getScan()->start(0, false, true);
+    Log.println("Battery monitor: listening for the BMV over Bluetooth");
 }
 
-void bmv_begin(const char *key_hex) { if (key_hex && *key_hex) bmv_set_key(key_hex); }
+void bmv_begin(const char *key_hex) {
+    uint8_t k[16];
+    if (parse_key(key_hex, k)) {
+        change_key(k);
+        start_scan();
+    }
+}
 
 bool bmv_set_key(const char *key_hex) {
+    if (!key_hex || !*key_hex) {
+        change_key(nullptr);
+        if (started) NimBLEDevice::getScan()->stop();
+        Log.println("Battery monitor: off");
+        return true;
+    }
     uint8_t k[16];
-    bool any = key_hex && *key_hex;
-    if (any && !parse_key(key_hex, k)) return false;
-    change_key(any ? k : nullptr);
-    update();
+    if (!parse_key(key_hex, k)) return false;
+    change_key(k);
+    start_scan();
     return true;
-}
-
-void bmv_pause(bool on) {
-    paused = on;
-    update();
 }
 
 bool bmv_configured() { return haveKey; }

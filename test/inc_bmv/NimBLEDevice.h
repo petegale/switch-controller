@@ -19,11 +19,10 @@ struct NimBLEScan {
     void setWindow(int) {}
     void setMaxResults(int) {}
     bool start(int, bool, bool) { return bleScanning = bleOn; }
-    bool stop() { bleScanning = false; if (cb) cb->onScanEnd({}, 0); return true; }
+    bool stop() { bleScanning = false; return true; }
 };
 inline NimBLEScan bleScan;
 struct NimBLEDevice {
     static bool init(const char *) { return bleOn = !bleFails; }
-    static bool deinit(bool) { if (bleScanning) return false; bleOn = false; bleScan.cb = nullptr; return true; }
     static NimBLEScan *getScan() { return &bleScan; }
 };

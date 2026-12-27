@@ -133,15 +133,8 @@ static void print_memory(const char *when) {
                   heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
-bool on_setup_open() {
-    bmv_pause(true);
-    print_memory("before Wi-Fi");
-    return web_start();
-}
-void on_setup_close() {
-    web_stop();
-    bmv_pause(false);
-}
+bool on_setup_open() { print_memory("before Wi-Fi"); return web_start(); }
+void on_setup_close() { web_stop(); }
 const char *setup_ssid() { return web_ssid(); }
 const char *setup_password() { return web_password(); }
 const char *setup_url() { return web_url(); }
@@ -233,7 +226,7 @@ bool panel_set_bmv_key(const char *key, char *err, size_t errlen) {
     k.replace(" ", "");
     k.toLowerCase();
     if (!bmv_set_key(k.c_str())) { snprintf(err, errlen, "The key is 32 letters and digits (0-9, a-f)"); return false; }
-    prefs.putString("bmvkey", k);
+    prefs.putString("bmvkey", k);   // after Bluetooth has started: a crash there mustn't repeat at every start
     Log.printf("Battery monitor key %s\n", k.length() ? "saved" : "cleared");
     return true;
 }
