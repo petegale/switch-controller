@@ -23,14 +23,14 @@ The switches then follow what the units report in PGN 127501, so they show the r
 These are drawn by the firmware's own code on a computer, at the 5" screen's size, with made-up readings.
 
 ## Download and flash
-Firmware, ready to flash (version 0.6.1).
+Firmware, ready to flash (version 0.7.0).
 
 Pick the file for your screen:
 - [switch-panel-4.3b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-4.3b.bin) for the ESP32-S3-Touch-LCD-4.3B
 - [switch-panel-5b.bin](https://github.com/petegale/switch-controller/releases/latest/download/switch-panel-5b.bin) for the ESP32-S3-Touch-LCD-5B
 
 All versions are on the [releases page](https://github.com/petegale/switch-controller/releases).
-Each switch unit needs its own firmware too: see the [switch unit](https://github.com/petegale/switch-bank-waveshare#download-and-flash). Use 0.5.0 for the fault alarm. Older ones still switch, with rules and timers, but 0.3.0 doesn't say why a circuit has faulted or mark bypassed circuits, and shows short dips in the supply as faults.
+Each switch unit needs its own firmware too: see the [switch unit](https://github.com/petegale/switch-bank-waveshare#download-and-flash). Use 0.6.0, which senses every circuit. 0.5.0 works too, but the screen shows an alert if any of its circuits are set not to be sensed. Older ones still switch, with rules and timers, but have no fault alarm, and 0.3.0 doesn't say why a circuit has faulted or mark bypassed circuits, and shows short dips in the supply as faults.
 
 No software to install: use Chrome or Edge on a computer.
 1. Download the file for your board (above).
