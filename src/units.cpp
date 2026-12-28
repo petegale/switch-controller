@@ -289,22 +289,16 @@ void on_settings(const tN2kMsg &msg) {
         on_screen_alarm(unit, ch, msg.Get2ByteUInt(i));
         return;
     }
-    if (type == SCREEN_SENSING && msg.DataLen >= 8) {
-        uint8_t unit = msg.GetByte(i), mask = msg.GetByte(i);
-        i = 6;
-        on_screen_sensing(unit, mask, msg.Get2ByteUInt(i));
-        return;
-    }
     if (type != SETTINGS_REPORT) return;
     uint8_t instance = msg.GetByte(i);
     Unit *u = unit_get(instance, true);
     if (!u) return;
     u->addr = msg.Source;
-    u->sense = msg.GetByte(i);
+    u->unsensed = msg.GetByte(i) != 0xFF;
     u->jumper = msg.GetByte(i) & 1;
     u->alarmUnit = u->alarmCh = 0;
     if (msg.DataLen >= 8 && msg.Data[7] != 0xFF) { u->alarmUnit = msg.GetByte(i); u->alarmCh = msg.GetByte(i); }
-    if (!u->settingsKnown) Log.printf("Switch unit %u: sensing %02X%s\n", instance, u->sense, u->jumper ? ", sense-off jumper fitted" : "");
+    if (!u->settingsKnown) Log.printf("Switch unit %u: %s\n", instance, u->jumper ? "sensing off, its jumper is fitted" : u->unsensed ? "some channels not sensed" : "sensing on");
     u->settingsKnown = true;
 }
 

@@ -27,7 +27,7 @@ void check_clock_battery() {
 
 // Each kind of alert has a set of problems that are on (which units, which battery alarms)
 // and those dismissed. A problem that clears is forgotten, so if it happens again it's new.
-enum { AL_LAYOUT, AL_DUP, AL_LOST, AL_BATTERY, AL_RULE, AL_SUN, AL_CLOCK, AL_TEST, AL_KINDS };   // most serious first
+enum { AL_LAYOUT, AL_DUP, AL_LOST, AL_BATTERY, AL_RULE, AL_SENSE, AL_SUN, AL_CLOCK, AL_TEST, AL_KINDS };   // most serious first
 static_assert(AL_KINDS == MAX_ALERTS, "one alert of each kind");
 struct AlertSet {
     uint32_t on[8], seen[8];   // 256 bits: one for each unit ID
@@ -61,6 +61,15 @@ void update_alert() {
             put_bit(now[AL_LOST], id);
             if (nl < (int)sizeof(lost)) nl += snprintf(lost + nl, sizeof(lost) - nl, "%s%u", losts++ ? ", " : "", id);
         }
+    }
+    char off[48] = "";
+    int no = 0, offs = 0;
+    bool jumper = false;
+    for (const Unit &u : units) {   // every unit, used on this screen or not
+        if (!u.used || !unit_live(&u) || unit_dup(&u) || !(u.jumper || u.unsensed)) continue;
+        put_bit(now[AL_SENSE], u.id);
+        jumper |= u.jumper;
+        if (no < (int)sizeof(off)) no += snprintf(off + no, sizeof(off) - no, "%s%u", offs++ ? ", " : "", u.id);
     }
     int fails = 0, firstFail = -1;
     for (int k = 0; k < MAX_FAILED; k++) {
@@ -99,7 +108,7 @@ void update_alert() {
         if (!any) continue;
         AlertInfo &a = list[n++];
         a.seen = !unseen;
-        a.minor = k >= AL_SUN;   // these leave everything working, and a light left on is safe
+        a.minor = k >= AL_SENSE;   // these leave everything working, and a light left on is safe
         const char *todo = "";
         switch (k) {
         case AL_LAYOUT:
@@ -136,6 +145,10 @@ void update_alert() {
             todo = "Try the switch, then check its switch unit.";
             break;
         }
+        case AL_SENSE:
+            snprintf(a.what, sizeof(a.what), "Unit%s %s sensing off: bench use only", offs > 1 ? "s" : "", off);
+            todo = jumper ? "Faults won't show. Remove the sense-off jumper." : "Some faults won't show. Update its firmware.";
+            break;
         case AL_SUN:
             snprintf(a.what, sizeof(a.what), "%s: no sunrise switch-off", sunWhy);
             todo = hist_now() ? "Turn on the chartplotter to get it." : "Open the setup page to set it.";

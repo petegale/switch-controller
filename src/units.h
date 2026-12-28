@@ -33,8 +33,8 @@ struct Unit {
     bool known;                  // a status has been received
     uint32_t avail, on, fault;   // bit 0 = channel 1
     bool settingsKnown;
-    uint8_t sense;
-    bool jumper;
+    bool jumper;                 // its sense-off jumper is fitted, so it can't show a fault
+    bool unsensed;               // firmware 0.5.0 or older, with some channels set not to be sensed
     uint8_t alarmUnit, alarmCh;  // the fault alarm it uses; channel 0 = its firmware has none
     uint32_t lastAsk;
     uint32_t onSince[MAX_CH];    // when each channel came on, for timers (0 = off)

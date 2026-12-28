@@ -31,6 +31,7 @@ void pinMode(int, int) {}
 int digitalRead(int p) {
     for (int i = 0; i < 8; i++)
         if (PIN_DI[i] == p) return !host_live(DEV, i);
+    if (p == PIN_SENSE_OFF) return !(*(Store *)host_store(DEV)).count("jumper");
     return p == ID_SENSE_PINS[0] && DEV == 1 ? 0 : 1;
 }
 #else

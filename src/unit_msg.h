@@ -6,14 +6,14 @@
 //
 // PGN 61184 (proprietary, single frame). Bytes:
 //   0-1  0x9FFE: manufacturer 2046 (none registered), industry 4 (marine)
-//   2    type: 1 = set sensing, 2 = request settings, 0x81 = settings report
+//   2    type: 2 = request settings, 0x81 = settings report
 //   3    switch unit ID (bank instance)
-//   4    sensing, bit 0 = channel 1 (set and report)
+//   4    report only: channels sensed, bit 0 = channel 1. Always 0xFF from unit firmware after 0.5.0
 //   5    report only: bit 0 = sense-off jumper fitted
 //   6-7  report only: the fault alarm's switch unit ID and channel. Channel 9 is the unit's own buzzer
 // Type 3 = set the fault alarm: 4 = its switch unit ID, 5 = its channel.
 // Type 4 = the same from one screen to the others, with 6-7 = how many times it's been changed.
-// Type 5 = a unit's sensing (byte 4), from one screen to the others, with 6-7 the same.
+// Types 1 and 5 were for turning sensing off, up to unit firmware 0.5.0 and screen firmware 0.6.1.
 // A unit sends a report to everyone at start-up, when its settings change and
 // when asked.
 //
@@ -26,5 +26,5 @@
 // 5 relay board not answering.
 static const uint32_t PGN_SETTINGS = 61184;
 static const uint16_t SETTINGS_PREFIX = 0x9FFE;
-enum { SET_SENSING = 1, GET_SETTINGS = 2, SET_ALARM = 3, SCREEN_ALARM = 4, SCREEN_SENSING = 5, SETTINGS_REPORT = 0x81, FAULT_REPORT = 0x82 };
+enum { GET_SETTINGS = 2, SET_ALARM = 3, SCREEN_ALARM = 4, SETTINGS_REPORT = 0x81, FAULT_REPORT = 0x82 };
 enum { FR_NONE = 0, FR_BLEW = 1, FR_NO_OUTPUT = 2, FR_NO_SUPPLY = 3, FR_BYPASS = 4, FR_RELAY_BOARD = 5 };

@@ -158,9 +158,6 @@ void panel_state_json(String &out) {
             uint32_t bit = 1u << (c - 1);
             ch.add(board_lost(&u, c) ? "fault" : !(u.avail & bit) ? "-" : (u.fault & bit) ? "fault" : (u.on & bit) ? "on" : "off");
         }
-        if (u.settingsKnown) o["sense"] = u.sense;
-        else o["sense"] = nullptr;
-        o["jumper"] = u.jumper;
         o["duplicate"] = unit_dup(&u);
         if (u.alarmCh) { o["alarm"]["unit"] = u.alarmUnit; o["alarm"]["ch"] = u.alarmCh; }
     }

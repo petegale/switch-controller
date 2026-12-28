@@ -63,7 +63,7 @@ const AT=location.pathname.replace(/\/$/,'');   // the page's private address: r
 // The same faint waves as the screen, as a picture that fills the window
 {let p='';for(let k=-1;k<47;k++){const n=k*1.5;let d='M';for(let x=0;x<=800;x+=10)d+=`${x} ${(n*13-60+34*Math.sin(x/118+n*.055)+20*Math.sin(x/61-n*.09)+x*.06).toFixed(1)} `;p+=`<path d="${d}"/>`}
 document.getElementById('waves').innerHTML=`<svg width="100%" height="100%" viewBox="0 0 800 850" preserveAspectRatio="xMidYMid slice" fill=none stroke=var(--wave) stroke-width=1.3>${p}</svg>`}
-let cfg=null,rev=0,saves=0,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,sense={},testUntil=0,alarmHold=0;
+let cfg=null,rev=0,saves=0,units=[],info={},draft=null,draftKey=null,view='',busy=false,orderTimer=0,msgTimer=0,scanOn=false,testUntil=0,alarmHold=0;
 const $=id=>document.getElementById(id),app=$('app');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=k=>k.unit+'.'+k.ch;
@@ -98,7 +98,7 @@ async function save(c){
 async function reload(){const s=await(await fetch(AT+'/api/state')).json();adopt(s)}
 function adopt(s){   // take the screen's layout, and draw the open page again
   units=s.units;info=s;cfg=s.config;rev=s.rev;clearTimeout(orderTimer);orderTimer=0;
-  if(draft&&!get(cfg,draftKey)){draft=null;sense={};history.replaceState(null,'','#');show('')}
+  if(draft&&!get(cfg,draftKey)){draft=null;history.replaceState(null,'','#');show('')}
   else if(!view||draft||view=='more')show(view);
 }
 // The state shown for a channel: on, off, fault, or why it isn't known
@@ -189,7 +189,7 @@ function ruleKind(){const t=$('rkind').value=='timer';$('rwho').hidden=t;$('rmin
 
 function circuitPage(kk){
   let k=get(cfg,kk);const isNew=!k;
-  draft=copy(cfg);draftKey=kk;sense={};
+  draft=copy(cfg);draftKey=kk;
   if(isNew){const[u,c]=split(kk);draft.circuits.push(k={name:'',bulb:false,unit:u,ch:c,timer:0,confirm:false,suntimer:false,off:[],with:[]})}
   k=get(draft,kk);
   app.innerHTML=top_(isNew?'New circuit':k.name)+`
@@ -200,18 +200,11 @@ function circuitPage(kk){
     ${tick('cbulb',"It's a light",k.bulb)}
     ${tick('cconfirm','Ask before switching',k.confirm)}
     ${tick('csun','Turn off 30 minutes after sunrise',k.suntimer)}
-    <div id=senserow></div>
     <h2>Rules</h2><div id=rules>${rulesHtml()}</div>
     <p style="margin-top:28px"><button class=main data-back>Done</button></p>
     <p id=undo hidden><button class="wide plain" data-discard>Leave without saving</button></p>
     ${isNew?'':'<p><button class="wide bad" data-remove>Remove from the screen</button></p>'}`;
   if(isNew)$('cname').focus();
-}
-function senseRow(){   // appears once the unit has said what it senses
-  const r=$('senserow');if(!r)return;
-  const[u,c]=split(draftKey),i=unitInfo(u);
-  if(!heard(i)||i.sense==null||c>8||i.jumper){r.innerHTML=i&&i.jumper?'<p class=quiet>Sensing is off on this unit: its jumper is fitted.</p>':'';return}
-  if(!r.innerHTML)r.innerHTML=tick('csense',"Check for faults <span class=quiet>(untick if it has no sense wire)</span>",(i.sense>>(c-1))&1);
 }
 
 function batteryPage(){
@@ -268,7 +261,7 @@ function show(v){
   else{view='';home()}
   live();scrollTo(0,0);
 }
-const changed=()=>draft?JSON.stringify(draft)!=JSON.stringify(cfg)||Object.keys(sense).length>0:view=='more'&&$('title').value.trim()!=cfg.title;
+const changed=()=>draft?JSON.stringify(draft)!=JSON.stringify(cfg):view=='more'&&$('title').value.trim()!=cfg.title;
 function readForm(){
   if(draft){const k=get(draft,draftKey);if(k&&$('cname'))k.name=$('cname').value.trim()}
 }
@@ -280,17 +273,12 @@ async function leave(){
     if(draft){
       const k=get(draft,draftKey),untouched=!get(cfg,draftKey)&&JSON.stringify({...k,name:''})==JSON.stringify({name:'',bulb:false,unit:k.unit,ch:k.ch,timer:0,confirm:false,suntimer:false,off:[],with:[]});
       if(!k.name){
-        if(untouched&&!Object.keys(sense).length)return true;   // opened from Add, nothing entered
+        if(untouched)return true;   // opened from Add, nothing entered
         throw Error('Give it a name first');
       }
       if(draft.circuits.length>32)throw Error('The screen has room for 32 circuits');
       const c=conflict(draft);if(c)throw Error(c);
       if(JSON.stringify(draft)!=JSON.stringify(cfg))await save(draft);
-      for(const s in sense){
-        const[u,ch]=split(s),i=unitInfo(u);if(!i||i.sense==null)continue;
-        const m=sense[s]?i.sense|1<<(ch-1):i.sense&~(1<<(ch-1));
-        if(m!=i.sense){await post('/api/sense',{unit:u,mask:m});i.sense=m}
-      }
     }else{
       const c={...cfg,title:$('title').value.trim()};await save(c);
     }
@@ -334,7 +322,6 @@ function live(){
   if($('bmvstat')){$('bmvstat').textContent=!b.set?'Not set up.':volts?`Receiving: ${volts}, ${b.a>0?'+':''}${b.a.toFixed(2)} A`:'Waiting for the BMV. It must be within Bluetooth range.';$('bmvoff').hidden=!b.set}
   if($('wstat')){$('wstat').textContent=!f.ssid?'Not joined to a network.':f.connected?`Joined ${f.ssid}, at ${f.host}`:`Trying to join ${f.ssid}. If this stays, check the password.`;$('wforget').hidden=!f.ssid}
   if(view=='add'&&free().join()!=app.dataset.free&&Date.now()>testUntil)addPage();
-  if(draft)senseRow();
   alarmRow();
 }
 async function poll(){
@@ -370,7 +357,6 @@ document.addEventListener('change',e=>{
   if(t.id=='cbulb')k.bulb=t.checked;
   else if(t.id=='cconfirm'){k.confirm=t.checked;live()}
   else if(t.id=='csun')k.suntimer=t.checked;
-  else if(t.id=='csense')sense[draftKey]=t.checked;
   else if(t.id=='rkind')ruleKind();
   else if(t.id.startsWith('bs')){let s=0;[1,2,4,8,16].forEach(v=>{if($('bs'+v).checked)s|=v});act(()=>post('/api/bmv',{show:s}),'Saved')}
   else if(t.id=='alarm'){const[unit,ch]=split(t.value);alarmHold=Date.now()+2500;act(()=>post('/api/alarm',{unit,ch}),'Saved')}
@@ -402,7 +388,7 @@ document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t||t.disabled)return;const d=t.dataset;
   if(d.go){if(orderTimer){clearTimeout(orderTimer);await saveOrder()}location.hash=d.go}
   else if('back'in d)back();
-  else if('discard'in d){draft=null;sense={};view='';msg('');history.pushState(null,'','#');show('')}
+  else if('discard'in d){draft=null;view='';msg('');history.pushState(null,'','#');show('')}
   else if(d.move)move(d.move,+d.dir);
   else if(d.test){
     const[unit,ch]=split(d.test);if(draft)readForm();
@@ -426,7 +412,7 @@ document.addEventListener('click',async e=>{
   else if('remove'in d){
     const kk=draftKey,n=nameOf(cfg,kk);if(!confirm(`Remove ${n} from the screen? Its rules go too.`))return;
     const c=copy(cfg);c.circuits=c.circuits.filter(k=>key(k)!=kk);c.circuits.forEach(k=>{k.off=k.off.filter(r=>r!=kk);k.with=k.with.filter(r=>r!=kk)});
-    try{await save(c);draft=null;sense={};view='';history.pushState(null,'','#');show('');msg(`${n} removed`)}catch(x){msg(x.message,true)}
+    try{await save(c);draft=null;view='';history.pushState(null,'','#');show('');msg(`${n} removed`)}catch(x){msg(x.message,true)}
   }
   else if('bmvsave'in d){const k=$('bmvkey').value.replace(/\s/g,'');if(!/^[0-9a-f]{32}$/i.test(k)){msg('The key is 32 characters: 0 to 9 and A to F',true);return}act(async()=>{await post('/api/bmv',{key:k});$('bmvkey').value=''},'Key saved')}
   else if('bmvoff'in d){if(confirm('Turn off the battery monitor? You would need the key to set it up again.'))act(()=>post('/api/bmv',{key:''}),'Battery monitor turned off')}
